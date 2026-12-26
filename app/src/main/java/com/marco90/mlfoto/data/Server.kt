@@ -171,6 +171,17 @@ object Server {
         }
     }
 
+    /** Le cartelle dentro [path], partendo dalla cartella principale del server. */
+    fun folders(path: String): List<String> = use { f ->
+        val files = f.listFiles("/$path")
+        if (f.replyCode >= 400) throw IOException("Cartella non trovata sul server")
+        files.filterNotNull().filter { it.isDirectory && !it.name.startsWith(".") }.map { it.name }.sortedBy { it.lowercase() }
+    }
+
+    fun makeFolder(path: String) = use { f ->
+        if (!f.makeDirectory("/$path")) throw IOException("Il server non permette di creare la cartella")
+    }
+
     /** Il backup ha appena copiato questo file. */
     @Synchronized
     fun markCopied(key: String) {
