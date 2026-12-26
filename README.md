@@ -10,6 +10,7 @@ Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
 - Doppioni e foto simili
 - Foto a 360° e foto in movimento
 - Server: con IP e password si sfoglia il backup (FTP) e si vede quali foto sono già copiate
+- Apre foto e video da fotocamera e altre app (galleria predefinita)
 - Cestino di Android
 - Backup delle foto tramite [MLFileManager](https://github.com/marco90-cyber/MLFileManager)
 

@@ -179,7 +179,7 @@ private fun Info(p: Photo) {
 }
 
 @Composable
-private fun ImagePage(p: Photo, active: Boolean, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
+fun ImagePage(p: Photo, active: Boolean, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     var scale by remember(p.id) { mutableFloatStateOf(1f) }
     var offset by remember(p.id) { mutableStateOf(Offset.Zero) }
@@ -234,7 +234,7 @@ private fun ImagePage(p: Photo, active: Boolean, onTap: () -> Unit, onZoom: (Boo
 }
 
 @Composable
-private fun VideoPage(p: Photo) {
+fun VideoPage(p: Photo) {
     val ctx = LocalContext.current
     val player = remember(p.id) {
         ExoPlayer.Builder(ctx).build().apply {

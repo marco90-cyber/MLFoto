@@ -72,15 +72,15 @@ sealed interface Screen {
     data class Sphere(val id: Long) : Screen
 }
 
-class Nav(private val stack: MutableList<Screen>) {
+class Nav(private val stack: MutableList<Screen>, private val onExit: () -> Unit) {
     var tab by mutableIntStateOf(0)
     fun push(s: Screen) { stack.add(s) }
-    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onExit() }
 }
 
 private fun Context.has(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-private fun Context.canRead() = if (Build.VERSION.SDK_INT >= 33) {
+fun Context.canRead() = if (Build.VERSION.SDK_INT >= 33) {
     has(Manifest.permission.READ_MEDIA_IMAGES) || has(Manifest.permission.READ_MEDIA_VIDEO) ||
         (Build.VERSION.SDK_INT >= 34 && has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
 } else has(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -122,9 +122,9 @@ fun AppRoot() {
 }
 
 @Composable
-private fun Content() {
-    val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
-    val nav = remember { Nav(stack) }
+fun Content(start: Screen = Screen.Home, onExit: () -> Unit = {}) {
+    val stack = remember { mutableStateListOf(start) }
+    val nav = remember { Nav(stack, onExit) }
     val holder = rememberSaveableStateHolder()
     BackHandler(enabled = stack.size > 1) { nav.pop() }
     val current = stack.last()
