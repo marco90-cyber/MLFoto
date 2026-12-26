@@ -1,0 +1,17 @@
+# MLFoto
+
+Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
+
+- Galleria con timeline per data
+- Cartelle e album personali (non spostano i file)
+- Ricerca per luogo, data e nome
+- Ritaglio, rotazione e luminosità (salva una copia in `DCIM/MLFoto`)
+- Cestino di Android
+- Backup delle foto tramite [MLFileManager](https://github.com/marco90-cyber/MLFileManager)
+
+L'APK si scarica dalle Release.
+
+## Firma
+
+Nei Secrets del repository servono `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`.
+Senza, l'APK è firmato con una chiave di debug che cambia a ogni build.

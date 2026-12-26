@@ -1,0 +1,3 @@
+-keep class com.marco90.mlfoto.** { *; }
+-keep class com.marco.mltheme.** { *; }
+-keepattributes SourceFile,LineNumberTable,*Annotation*
