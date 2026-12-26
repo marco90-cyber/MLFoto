@@ -51,6 +51,9 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        resources.excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*")
+    }
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -78,6 +81,12 @@ dependencies {
 
     // Dati delle foto (luogo GPS, data di scatto)
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+
+    // Mappa OpenStreetMap
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
+
+    // Collegamento FTP al server del backup
+    implementation("commons-net:commons-net:3.11.1")
 
     // Serve solo per il tema XML Material3 della finestra
     implementation("com.google.android.material:material:1.12.0")

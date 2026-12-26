@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +56,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -63,6 +67,11 @@ import com.marco90.mlfoto.data.Albums
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Photo
 import com.marco90.mlfoto.data.Places
+import com.marco90.mlfoto.data.Server
+import com.marco90.mlfoto.data.Special
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -95,6 +104,27 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
             if (p.video && page == pager.settledPage) VideoPage(p)
             else ImagePage(p, active = page == pager.settledPage, onTap = { bars = !bars }, onZoom = { zoomed = it })
         }
+        // Foto a 360° e in movimento
+        var sphere by remember { mutableStateOf(false) }
+        var motion by remember { mutableStateOf<File?>(null) }
+        var playing by remember { mutableStateOf(false) }
+        LaunchedEffect(current.id, pager.settledPage) {
+            sphere = false
+            motion = null
+            playing = false
+            withContext(Dispatchers.IO) {
+                sphere = Special.is360(ctx, current)
+                motion = Special.motionVideo(ctx, current)
+            }
+        }
+        val clip = motion
+        if (playing && clip != null) MotionPlayer(clip) { playing = false }
+        if (bars && !playing && (sphere || motion != null)) {
+            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (sphere) Button({ nav.push(Screen.Sphere(current.id)) }) { Text("Guarda a 360°") }
+                if (motion != null) Button({ playing = true }) { Text("Foto in movimento") }
+            }
+        }
         if (bars) {
             Row(Modifier.fillMaxWidth().background(Color(0x88000000)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Color.White) }
@@ -126,12 +156,15 @@ private fun Info(p: Photo) {
     val ctx = LocalContext.current
     val places by Places.places.collectAsState()
     val place = places[p.id]
+    val server by Server.config.collectAsState()
+    val onServer by Server.copied.collectAsState()
     val date = Instant.ofEpochMilli(p.date).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ITALY))
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(date.replaceFirstChar { it.uppercase() })
         Text(p.name)
         Text("${Formatter.formatFileSize(ctx, p.size)} · ${p.width}×${p.height}")
+        if (server.ready) Text(if (Server.key(p) in onServer) "Salvata sul server" else "Non ancora sul server")
         Text(p.path)
         if (place != null) {
             Text(place.name.ifBlank { String.format(Locale.US, "%.5f, %.5f", place.lat, place.lon) })
@@ -224,5 +257,36 @@ private fun VideoPage(p: Photo) {
         factory = { PlayerView(it) },
         update = { it.player = player },
         modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+    )
+}
+
+/** Riproduce una volta il video di una foto in movimento. */
+@Composable
+private fun MotionPlayer(file: File, onEnd: () -> Unit) {
+    val ctx = LocalContext.current
+    val player = remember(file) {
+        ExoPlayer.Builder(ctx).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) onEnd()
+            }
+            override fun onPlayerError(error: PlaybackException) = onEnd()
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+    AndroidView(
+        factory = { PlayerView(it).apply { useController = false } },
+        update = { it.player = player },
+        modifier = Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onEnd),
     )
 }

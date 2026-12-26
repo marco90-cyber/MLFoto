@@ -16,7 +16,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,7 +72,12 @@ fun AlbumsScreen(nav: Nav) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("Album", fontWeight = FontWeight.SemiBold) },
-            actions = { IconButton({ nav.push(Screen.Trash) }) { Icon(Icons.Outlined.DeleteSweep, "Cestino") } },
+            actions = {
+                IconButton({ nav.push(Screen.Map) }) { Icon(Icons.Outlined.Map, "Mappa") }
+                IconButton({ nav.push(Screen.ServerFolder("")) }) { Icon(Icons.Outlined.Dns, "Sul server") }
+                IconButton({ nav.push(Screen.Duplicates) }) { Icon(Icons.Outlined.ContentCopy, "Doppioni") }
+                IconButton({ nav.push(Screen.Trash) }) { Icon(Icons.Outlined.DeleteSweep, "Cestino") }
+            },
         )
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),

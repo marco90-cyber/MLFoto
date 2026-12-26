@@ -1,3 +1,7 @@
 -keep class com.marco90.mlfoto.** { *; }
 -keep class com.marco.mltheme.** { *; }
 -keepattributes SourceFile,LineNumberTable,*Annotation*
+-keep class org.osmdroid.** { *; }
+-dontwarn org.osmdroid.**
+-keep class org.apache.commons.net.** { *; }
+-dontwarn org.apache.commons.net.**

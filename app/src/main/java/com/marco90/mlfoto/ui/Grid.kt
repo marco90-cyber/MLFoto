@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -70,6 +71,7 @@ import coil.request.ImageRequest
 import com.marco90.mlfoto.data.Albums
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Photo
+import com.marco90.mlfoto.data.Server
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -124,7 +126,7 @@ fun rememberMediaActions(done: () -> Unit = {}): MediaActions {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onServer: Boolean = false) {
     val ctx = LocalContext.current
     Box(
         Modifier.aspectRatio(1f)
@@ -139,6 +141,9 @@ fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: () -> U
         )
         if (p.video) {
             Icon(Icons.Filled.PlayCircle, "Video", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp))
+        }
+        if (onServer) {
+            Icon(Icons.Filled.CloudDone, "Sul server", tint = Color.White, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(16.dp))
         }
         if (selected) {
             Icon(Icons.Filled.CheckCircle, "Selezionata", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.TopStart).padding(2.dp))
@@ -172,6 +177,7 @@ fun PhotoGrid(
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
     val list = photos.orEmpty()
+    val onServer by Server.copied.collectAsState()
     val days = remember(list, byDay) { if (byDay) list.groupBy { dayOf(it.date) }.toList() else listOf(null to list) }
     val chosen = list.filter { it.id in selected }
 
@@ -231,6 +237,7 @@ fun PhotoGrid(
                                 else selected = if (p.id in selected) selected - p.id else selected + p.id
                             },
                             onLongClick = { selected = selected + p.id },
+                            onServer = Server.key(p) in onServer,
                         )
                     }
                 }

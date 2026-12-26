@@ -51,6 +51,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.marco.mltheme.MLTheme
 import com.marco90.mlfoto.AppUpdateHost
 import com.marco90.mlfoto.data.Library
+import com.marco90.mlfoto.data.Server
+import com.marco90.mlfoto.data.ServerItem
 
 /** Le schermate (una pila: Indietro torna alla precedente). */
 sealed interface Screen {
@@ -61,6 +63,13 @@ sealed interface Screen {
     data class Editor(val id: Long) : Screen
     data object Settings : Screen
     data object Trash : Screen
+    data object Map : Screen
+    data class Selection(val title: String, val ids: List<Long>) : Screen
+    data object Duplicates : Screen
+    data object ServerSettings : Screen
+    data class ServerFolder(val path: String) : Screen
+    data class ServerFile(val item: ServerItem) : Screen
+    data class Sphere(val id: Long) : Screen
 }
 
 class Nav(private val stack: MutableList<Screen>) {
@@ -101,7 +110,10 @@ fun AppRoot() {
             if (!granted) {
                 PermissionScreen { resumed++ }
             } else {
-                LaunchedEffect(resumed) { Library.reload() }
+                LaunchedEffect(resumed) {
+                    Library.reload()
+                    Server.check()
+                }
                 Content()
             }
             AppUpdateHost()
@@ -125,6 +137,13 @@ private fun Content() {
             is Screen.Editor -> EditorScreen(nav, current.id)
             Screen.Settings -> SettingsScreen(nav)
             Screen.Trash -> TrashScreen(nav)
+            Screen.Map -> MapScreen(nav)
+            is Screen.Selection -> SelectionScreen(nav, current.title, current.ids)
+            Screen.Duplicates -> DuplicatesScreen(nav)
+            Screen.ServerSettings -> ServerSettingsScreen(nav)
+            is Screen.ServerFolder -> ServerScreen(nav, current.path)
+            is Screen.ServerFile -> ServerFileScreen(nav, current.item)
+            is Screen.Sphere -> SphereScreen(nav, current.id)
         }
     }
 }

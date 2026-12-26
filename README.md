@@ -6,6 +6,10 @@ Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
 - Cartelle e album personali (non spostano i file)
 - Ricerca per luogo, data e nome
 - Ritaglio, rotazione e luminosità (salva una copia in `DCIM/MLFoto`)
+- Mappa delle foto (OpenStreetMap)
+- Doppioni e foto simili
+- Foto a 360° e foto in movimento
+- Server: con IP e password si sfoglia il backup (FTP) e si vede quali foto sono già copiate
 - Cestino di Android
 - Backup delle foto tramite [MLFileManager](https://github.com/marco90-cyber/MLFileManager)
 

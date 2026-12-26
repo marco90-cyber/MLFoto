@@ -2,7 +2,11 @@ package com.marco90.mlfoto.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -24,6 +28,7 @@ import com.marco.mltheme.MLThemeSettingsGroup
 import com.marco90.mlfoto.AppUpdate
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Photo
+import com.marco90.mlfoto.data.Server
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -46,11 +51,16 @@ import androidx.compose.ui.unit.dp
 fun SettingsScreen(nav: Nav) {
     val ctx = LocalContext.current
     var missing by remember { mutableStateOf(false) }
+    val serverStatus by Server.status.collectAsState()
     MLSettingsScaffold("Impostazioni", onBack = { nav.pop() }) {
         MLGroup("Foto") {
             MLNavRow("Backup delle foto", "Si imposta in MLFileManager", icon = Icons.Outlined.CloudUpload) {
                 if (!openBackup(ctx)) missing = true
             }
+            MLNavRow("Server", "IP e password, per vedere le foto salvate", icon = Icons.Outlined.Dns) { nav.push(Screen.ServerSettings) }
+            MLNavRow("Sul server", serverStatus.ifEmpty { "Sfoglia il backup" }, icon = Icons.Outlined.Folder) { nav.push(Screen.ServerFolder("")) }
+            MLNavRow("Mappa", "Le foto dove le hai scattate", icon = Icons.Outlined.Map) { nav.push(Screen.Map) }
+            MLNavRow("Doppioni e simili", "Fai spazio", icon = Icons.Outlined.ContentCopy) { nav.push(Screen.Duplicates) }
             MLNavRow("Cestino", "Foto e video eliminati", icon = Icons.Outlined.Delete) { nav.push(Screen.Trash) }
         }
         MLThemeSettingsGroup()
