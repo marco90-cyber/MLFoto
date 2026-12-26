@@ -1,6 +1,17 @@
 package com.marco90.mlfoto.ui
 
 import android.app.Activity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.toSize
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -122,6 +133,29 @@ private fun dayTitle(d: LocalDate): String {
     }
 }
 
+/** Foto divise per giorno o per mese. */
+private fun sections(list: List<Photo>, byDay: Boolean, byMonth: Boolean): List<Pair<LocalDate?, List<Photo>>> =
+    if (byDay) list.groupBy { dayOf(it.date).let { d -> if (byMonth) d.withDayOfMonth(1) else d } }.toList()
+    else listOf(null to list)
+
+/** Posizione di ogni foto nella griglia, contando i titoli. */
+private fun positions(groups: List<Pair<LocalDate?, List<Photo>>>): kotlin.collections.Map<Long, Int> {
+    var i = 0
+    return buildMap {
+        groups.forEach { (d, g) ->
+            if (d != null) i++
+            g.forEach { put(it.id, i++) }
+        }
+    }
+}
+
+private fun monthTitle(d: LocalDate): String =
+    d.format(DateTimeFormatter.ofPattern(if (d.year == LocalDate.now().year) "MMMM" else "MMMM yyyy", Locale.ITALY))
+        .replaceFirstChar { it.uppercase() }
+
+/** Colonne dei tre livelli di zoom. */
+private val LEVELS = intArrayOf(3, 4, 6)
+
 fun share(ctx: Context, photos: List<Photo>) {
     if (photos.isEmpty()) return
     val uris = ArrayList<Uri>(photos.map { it.uri })
@@ -160,8 +194,11 @@ fun rememberMediaActions(done: () -> Unit = {}): MediaActions {
 @Composable
 fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)?, onServer: Boolean = false) {
     val ctx = LocalContext.current
+    DisposableEffect(p.id) { onDispose { Hero.bounds.remove(p.id) } }
     Box(
         Modifier.aspectRatio(1f)
+            .onGloballyPositioned { Hero.bounds[p.id] = Rect(it.positionInRoot(), it.size.toSize()) }
+            .graphicsLayer { alpha = if (Hero.current == p.id) 0f else 1f }
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
@@ -169,6 +206,10 @@ fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> 
             model = ImageRequest.Builder(ctx).data(p.uri).size(360).memoryCacheKey("t${p.id}-${p.modified}").build(),
             contentDescription = p.name,
             contentScale = ContentScale.Crop,
+            onSuccess = {
+                val d = it.result.drawable
+                if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) Hero.aspect[p.id] = d.intrinsicWidth.toFloat() / d.intrinsicHeight
+            },
             modifier = Modifier.fillMaxSize().padding(if (selected) 10.dp else 0.dp)
                 .clip(RoundedCornerShape(if (selected) 14.dp else 0.dp)),
         )
@@ -203,11 +244,17 @@ fun PhotoGrid(
 ) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("vista", Context.MODE_PRIVATE) }
-    var columns by remember { mutableIntStateOf(prefs.getInt("colonne", 4)) }
-    fun setColumns(n: Int) {
-        columns = n.coerceIn(2, 6)
-        prefs.edit().putInt("colonne", columns).apply()
+    // 0 = comoda, 1 = giorno, 2 = mese
+    var level by remember { mutableIntStateOf(prefs.getInt("livello", 1).coerceIn(0, 2)) }
+    val columns = LEVELS[level]
+    fun changeLevel(n: Int) {
+        level = n.coerceIn(0, 2)
+        prefs.edit().putInt("livello", level).apply()
     }
+    val scope = rememberCoroutineScope()
+    val zoom = remember { Animatable(1f) }
+    val fade = remember { Animatable(1f) }
+    var origin by remember { mutableStateOf(TransformOrigin.Center) }
     val grid = rememberLazyGridState()
     val haptic = LocalHapticFeedback.current
     var selected by remember { mutableStateOf(emptySet<Long>()) }
@@ -217,11 +264,19 @@ fun PhotoGrid(
 
     val list = photos.orEmpty()
     val onServer by Server.copied.collectAsState()
-    val days = remember(list, byDay) { if (byDay) list.groupBy { dayOf(it.date) }.toList() else listOf(null to list) }
+    val month = level == 2
+    val days = remember(list, byDay, month) { sections(list, byDay, month) }
+    val position = remember(days) { positions(days) }
     val chosen = list.filter { it.id in selected }
     val indexByKey = remember(list) { list.withIndex().associate { (i, p) -> "${p.video}${p.id}" to i } }
     val currentList by rememberUpdatedState(list)
     val currentIndex by rememberUpdatedState(indexByKey)
+    // Scorrendo nel visualizzatore la griglia segue la foto, così la chiusura torna al suo posto
+    val open = Hero.current
+    LaunchedEffect(open) {
+        val i = position[open ?: return@LaunchedEffect] ?: return@LaunchedEffect
+        if (grid.layoutInfo.visibleItemsInfo.none { it.index == i }) grid.scrollToItem(i)
+    }
     // Scorrimento automatico mentre si seleziona trascinando verso i bordi
     var autoScroll by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(autoScroll) {
@@ -249,7 +304,7 @@ fun PhotoGrid(
                 navigationIcon = { if (back) IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
                 actions = {
                     actions()
-                    IconButton({ setColumns(if (columns >= 5) 3 else columns + 1) }) { Icon(Icons.Outlined.GridView, "Cambia griglia") }
+                    IconButton({ changeLevel((level + 1) % 3) }) { Icon(Icons.Outlined.GridView, "Cambia griglia") }
                 },
             )
         }
@@ -263,7 +318,7 @@ fun PhotoGrid(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                modifier = Modifier.fillMaxSize().clipToBounds().pointerInput(Unit) {
                     // Pizzico: cambia le colonne. Tieni premuto e trascina: seleziona
                     fun indexAt(at: Offset): Int? = grid.layoutInfo.visibleItemsInfo.firstOrNull {
                         at.x >= it.offset.x && at.x < it.offset.x + it.size.width &&
@@ -285,19 +340,39 @@ fun PhotoGrid(
                             true
                         }
                         if (pinch) {
-                            var zoom = 1f
+                            // La griglia segue le dita e passa di livello senza scatti
+                            var z = 1f
                             do {
                                 val e = awaitPointerEvent(PointerEventPass.Initial)
-                                zoom *= e.calculateZoom()
-                                if (zoom > 1.3f) {
-                                    setColumns(columns - 1)
-                                    zoom = 1f
-                                } else if (zoom < 0.77f) {
-                                    setColumns(columns + 1)
-                                    zoom = 1f
+                                if (e.changes.count { it.pressed } > 1) {
+                                    z *= e.calculateZoom()
+                                    val at = e.calculateCentroid()
+                                    origin = TransformOrigin(at.x / size.width, at.y / size.height)
+                                    val next = if (z > 1.2f) level - 1 else if (z < 0.83f) level + 1 else level
+                                    if (next != level && next in 0..2) {
+                                        // La foto sotto le dita resta dov'è
+                                        val anchor = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+                                            at.y >= it.offset.y && at.y < it.offset.y + it.size.height &&
+                                                at.x >= it.offset.x && at.x < it.offset.x + it.size.width
+                                        }
+                                        val id = anchor?.let { currentIndex[it.key] }?.let { currentList[it].id }
+                                        z *= LEVELS[next].toFloat() / LEVELS[level]
+                                        val target = id?.let { positions(sections(currentList, byDay, next == 2))[it] }
+                                        changeLevel(next)
+                                        if (target != null) grid.requestScrollToItem(target, -(anchor?.offset?.y ?: 0))
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        scope.launch {
+                                            fade.snapTo(0.4f)
+                                            fade.animateTo(1f, tween(220))
+                                        }
+                                    }
+                                    val atEnd = (z > 1f && level == 0) || (z < 1f && level == 2)
+                                    val shown = if (atEnd) z.coerceIn(0.96f, 1.04f) else z.coerceIn(0.75f, 1.35f)
+                                    scope.launch { zoom.snapTo(shown) }
                                 }
                                 e.changes.forEach { it.consume() }
                             } while (e.changes.any { it.pressed })
+                            scope.launch { zoom.animateTo(1f, tween(200)) }
                         } else if (interrupted == null) {
                             val first = indexAt(down.position) ?: return@awaitEachGesture
                             val before = selected
@@ -327,20 +402,25 @@ fun PhotoGrid(
                             autoScroll = 0f
                         }
                     }
+                }.graphicsLayer {
+                    scaleX = zoom.value
+                    scaleY = zoom.value
+                    alpha = fade.value
+                    transformOrigin = origin
                 },
             ) {
                 days.forEach { (day, group) ->
                     if (day != null) item(key = "d$day", span = { GridItemSpan(maxLineSpan) }) {
                         val all = group.all { it.id in selected }
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(dayTitle(day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(if (month) monthTitle(day) else dayTitle(day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             IconButton({
                                 val ids = group.map { it.id }
                                 selected = if (all) selected - ids.toSet() else selected + ids
                             }) {
                                 Icon(
                                     if (all) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
-                                    "Seleziona il giorno",
+                                    "Seleziona il gruppo",
                                     tint = if (all) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                 )
                             }

@@ -6,7 +6,7 @@ Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
 - Cartelle e album personali (non spostano i file)
 - Ricerca per luogo, data e nome
 - Editor: ritaglio, rotazione, specchio, luminosità, contrasto, colore, filtri, disegno e ridimensionamento (salva una copia in `DCIM/MLFoto`)
-- Gesti: pizzica per cambiare griglia, tieni premuto e trascina per selezionare, maniglia per scorrere veloce, scorri giù per chiudere e su per le informazioni
+- Gesti come in Google Foto: zoom fluido della griglia (comoda, giorno, mese), tieni premuto e trascina per selezionare, maniglia per scorrere veloce, la foto si apre dalla miniatura e si chiude trascinandola o pizzicando, scorri su per le informazioni
 - Mappa delle foto (OpenStreetMap)
 - Doppioni e foto simili
 - Foto a 360° e foto in movimento

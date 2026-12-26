@@ -1,6 +1,32 @@
 package com.marco90.mlfoto.ui
 
 import android.content.Intent
+import android.view.LayoutInflater
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import com.marco90.mlfoto.R
+import kotlinx.coroutines.launch
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.background
@@ -29,10 +55,8 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,7 +105,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Trascinamenti verticali e pizzico per chiudere: la foto li passa al visualizzatore. */
+class PageGestures(val onDrag: (Offset) -> Unit, val onPinch: (Float, Offset) -> Unit, val onRelease: () -> Unit)
+
 @Composable
 fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
     val ctx = LocalContext.current
@@ -97,20 +123,139 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
     val pager = rememberPagerState(initialPage = index.coerceIn(0, list.lastIndex)) { list.size }
     var bars by remember { mutableStateOf(true) }
     var zoomed by remember { mutableStateOf(false) }
-    var info by remember { mutableStateOf(false) }
     var addToAlbum by remember { mutableStateOf(false) }
     val media = rememberMediaActions()
     val current = list[pager.currentPage.coerceIn(0, list.lastIndex)]
+    val scope = rememberCoroutineScope()
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(pager, userScrollEnabled = !zoomed, key = { list[it.coerceIn(0, list.lastIndex)].id }) { page ->
-            val p = list[page.coerceIn(0, list.lastIndex)]
-            if (p.video && page == pager.settledPage) VideoPage(p)
-            else ImagePage(
-                p, active = page == pager.settledPage, onTap = { bars = !bars }, onZoom = { zoomed = it },
-                onSwipeDown = { nav.pop() }, onSwipeUp = { info = true },
-            )
+    // open: 0 = al posto della miniatura, 1 = a tutto schermo
+    var opened by rememberSaveable { mutableStateOf(false) }
+    val open = remember { Animatable(if (opened) 1f else 0f) }
+    var closing by remember { mutableStateOf(false) }
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    var dragScale by remember { mutableFloatStateOf(1f) }
+    var infoShown by rememberSaveable { mutableStateOf(false) }
+    val info = remember { Animatable(if (infoShown) 1f else 0f) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(Unit) {
+        open.animateTo(1f, tween(280))
+        opened = true
+    }
+    LaunchedEffect(current.id) { Hero.current = current.id }
+    DisposableEffect(Unit) { onDispose { Hero.current = null } }
+
+    fun showInfo(show: Boolean) {
+        infoShown = show
+        scope.launch { info.animateTo(if (show) 1f else 0f, tween(240)) }
+    }
+    fun close() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            info.animateTo(0f, tween(120))
+            open.animateTo(0f, tween(260))
+            nav.pop()
         }
+    }
+    BackHandler { if (infoShown) showInfo(false) else close() }
+
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
+        val width = constraints.maxWidth.toFloat()
+        val height = constraints.maxHeight.toFloat()
+        val panel = height * 0.55f
+        val panelDp = with(LocalDensity.current) { panel.toDp() }
+        val closeDistance = with(LocalDensity.current) { 110.dp.toPx() }
+
+        // Un trascinamento è o "informazioni" o "chiusura": si decide all'inizio
+        var dragKind by remember { mutableIntStateOf(0) }
+        var infoStart by remember { mutableFloatStateOf(0f) }
+        val gestures = PageGestures(
+            onDrag = { total ->
+                if (dragKind == 0) {
+                    dragKind = if (info.value > 0.5f || total.y < 0) 1 else 2
+                    infoStart = info.value
+                }
+                if (dragKind == 1) {
+                    scope.launch { info.snapTo((infoStart - total.y / panel).coerceIn(0f, 1f)) }
+                } else {
+                    drag = total
+                    dragScale = (1f - total.y.coerceAtLeast(0f) / height).coerceIn(0.5f, 1f)
+                }
+            },
+            onPinch = { scale, pan ->
+                dragKind = 2
+                drag = pan
+                dragScale = scale.coerceIn(0.4f, 1f)
+            },
+            onRelease = {
+                if (dragKind == 1) {
+                    val moved = info.value - infoStart
+                    showInfo(if (moved > 0.1f) true else if (moved < -0.1f) false else infoStart > 0.5f)
+                } else if (drag.y > closeDistance || dragScale < 0.8f) {
+                    close()
+                } else {
+                    val from = drag
+                    val scale = dragScale
+                    scope.launch {
+                        animate(1f, 0f, animationSpec = tween(180)) { v, _ ->
+                            drag = from * v
+                            dragScale = 1f + (scale - 1f) * v
+                        }
+                    }
+                }
+                dragKind = 0
+            },
+        )
+
+        // Lo sfondo sfuma mentre la foto viene trascinata via
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = open.value * ((dragScale - 0.5f) * 2f).coerceIn(0f, 1f) }.background(Color.Black))
+
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                val o = open.value
+                val thumb = Hero.bounds[current.id]?.translate(-origin.x, -origin.y)
+                val ratio = Hero.aspect[current.id]
+                    ?: if (current.width > 0 && current.height > 0) current.width.toFloat() / current.height else 1f
+                val fitW = if (ratio > width / height) width else height * ratio
+                val fitH = if (ratio > width / height) width / ratio else height
+                val centerX = width / 2 + drag.x
+                val centerY = height / 2 + drag.y - info.value * panel * 0.5f
+                if (thumb != null) {
+                    // Dal quadrato della miniatura alla foto intera
+                    val side = minOf(fitW, fitH)
+                    val s = lerp(thumb.width / side, dragScale, o)
+                    scaleX = s
+                    scaleY = s
+                    translationX = lerp(thumb.center.x, centerX, o) - width / 2
+                    translationY = lerp(thumb.center.y, centerY, o) - height / 2
+                    val w = lerp(side, width, o)
+                    val h = lerp(side, height, o)
+                    clip = o < 1f
+                    shape = GenericShape { _, _ -> addRect(Rect((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)) }
+                } else {
+                    val s = lerp(0.8f, 1f, o) * dragScale
+                    scaleX = s
+                    scaleY = s
+                    translationX = centerX - width / 2
+                    translationY = centerY - height / 2
+                    alpha = o
+                }
+            }
+        ) {
+            HorizontalPager(pager, userScrollEnabled = !zoomed, key = { list[it.coerceIn(0, list.lastIndex)].id }) { page ->
+                val p = list[page.coerceIn(0, list.lastIndex)]
+                if (p.video) {
+                    Box(Modifier.fillMaxSize().videoGestures(gestures)) {
+                        if (opened && !closing && page == pager.settledPage) VideoPage(p) else Still(p)
+                    }
+                } else {
+                    ImagePage(p, active = page == pager.settledPage, onTap = { bars = !bars }, onZoom = { zoomed = it }, gestures = gestures)
+                }
+            }
+        }
+
+        val still = opened && !closing && drag == Offset.Zero && dragScale == 1f
         // Foto a 360° e in movimento
         var sphere by remember { mutableStateOf(false) }
         var motion by remember { mutableStateOf<File?>(null) }
@@ -126,18 +271,21 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
         }
         val clip = motion
         if (playing && clip != null) MotionPlayer(clip) { playing = false }
-        if (bars && !playing && (sphere || motion != null)) {
+        val plain = still && bars && info.value == 0f
+        if (plain && !playing && (sphere || motion != null)) {
             Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (sphere) Button({ nav.push(Screen.Sphere(current.id)) }) { Text("Guarda a 360°") }
                 if (motion != null) Button({ playing = true }) { Text("Foto in movimento") }
             }
         }
-        if (bars) {
+        if (still && (bars || info.value > 0f)) {
             Row(Modifier.fillMaxWidth().background(Color(0x88000000)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Color.White) }
+                IconButton({ close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Color.White) }
                 Box(Modifier.weight(1f))
-                IconButton({ info = true }) { Icon(Icons.Outlined.Info, "Informazioni", tint = Color.White) }
+                IconButton({ showInfo(!infoShown) }) { Icon(Icons.Outlined.Info, "Informazioni", tint = Color.White) }
             }
+        }
+        if (plain) {
             // Per i video i comandi del lettore stanno in basso: la barra sale
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = if (current.video) 96.dp else 0.dp)
@@ -150,12 +298,76 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
                 Action(Icons.Outlined.Delete, "Elimina") { media.trash(listOf(current)) }
             }
         }
+        if (info.value > 0f) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                modifier = Modifier.fillMaxWidth().height(panelDp).align(Alignment.BottomCenter)
+                    .graphicsLayer { translationY = (1f - info.value) * panel },
+            ) {
+                Column {
+                    // Maniglia: trascinala in giù per chiudere le informazioni
+                    Box(
+                        Modifier.fillMaxWidth().height(32.dp).pointerInput(Unit) {
+                            var total = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { total = 0f },
+                                onDragEnd = { showInfo(total < closeDistance / 3) },
+                                onDragCancel = { showInfo(true) },
+                            ) { change, dy ->
+                                change.consume()
+                                total += dy
+                                scope.launch { info.snapTo((1f - total / panel).coerceIn(0f, 1f)) }
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+                    }
+                    Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) { Info(current) }
+                }
+            }
+        }
     }
-    if (info) ModalBottomSheet(onDismissRequest = { info = false }) { Info(current) }
     if (addToAlbum) AlbumPicker(
         onDismiss = { addToAlbum = false },
         onPick = { Albums.add(it, listOf(current.id)); addToAlbum = false },
     )
+}
+
+/** Fotogramma fermo mostrato durante l'animazione e nelle pagine vicine. */
+@Composable
+private fun Still(p: Photo) {
+    AsyncImage(
+        model = ImageRequest.Builder(LocalContext.current).data(p.uri).size(Size(1200, 1200))
+            .placeholderMemoryCacheKey("t${p.id}-${p.modified}").build(),
+        contentDescription = p.name,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+/** Sui video il lettore riceve i tocchi: qui si intercettano solo i trascinamenti verticali. */
+private fun Modifier.videoGestures(gestures: PageGestures) = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var total = Offset.Zero
+        var kind = 0
+        do {
+            val e = awaitPointerEvent(PointerEventPass.Initial)
+            if (e.changes.count { it.pressed } > 1) break
+            total += e.calculatePan()
+            if (kind == 0 && total.getDistance() > viewConfiguration.touchSlop) {
+                kind = if (abs(total.y) > abs(total.x) * 1.5f) 1 else 2
+            }
+            if (kind == 1) {
+                gestures.onDrag(total)
+                e.changes.forEach { it.consume() }
+            }
+        } while (e.changes.any { it.pressed })
+        if (kind == 1) gestures.onRelease()
+    }
 }
 
 @Composable
@@ -191,15 +403,12 @@ fun ImagePage(
     active: Boolean,
     onTap: () -> Unit,
     onZoom: (Boolean) -> Unit,
-    onSwipeDown: () -> Unit = {},
-    onSwipeUp: () -> Unit = {},
+    gestures: PageGestures? = null,
 ) {
     val ctx = LocalContext.current
     var scale by remember(p.id) { mutableFloatStateOf(1f) }
     var offset by remember(p.id) { mutableStateOf(Offset.Zero) }
-    var drag by remember(p.id) { mutableFloatStateOf(0f) }
-    val down by rememberUpdatedState(onSwipeDown)
-    val up by rememberUpdatedState(onSwipeUp)
+    val outer by rememberUpdatedState(gestures)
     fun apply(newScale: Float, newOffset: Offset, width: Int, height: Int) {
         scale = newScale.coerceIn(1f, 6f)
         val x = width * (scale - 1) / 2
@@ -222,46 +431,59 @@ fun ImagePage(
                 )
             }
             .pointerInput(p.id) {
-                // Due dita per ingrandire; con la foto ingrandita un dito la sposta.
-                // Senza zoom: giù chiude, su mostra le informazioni
+                // Due dita ingrandiscono; con la foto ingrandita un dito la sposta.
+                // Senza zoom: trascina o pizzica per chiudere, scorri su per le informazioni
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var total = Offset.Zero
-                    var vertical = false
-                    var fingers = 1
+                    var pinch = 1f
+                    // 0 = da decidere, 1 = verticale, 2 = pizzico per chiudere, 3 = zoom, 4 = scorrimento
+                    var kind = 0
                     do {
                         val e = awaitPointerEvent()
-                        if (e.changes.count { it.pressed } > 1 || scale > 1f) {
-                            val zoom = e.calculateZoom()
-                            apply(scale * zoom, offset * zoom + e.calculatePan(), size.width, size.height)
+                        val fingers = e.changes.count { it.pressed }
+                        val pan = e.calculatePan()
+                        if (fingers > 1 && kind != 1) {
+                            val z = e.calculateZoom()
+                            total += pan
+                            pinch *= z
+                            if (kind == 0 || kind == 4) {
+                                if (scale > 1f || pinch > 1.03f) kind = 3
+                                else if (pinch < 0.97f) kind = if (outer != null) 2 else 3
+                            }
+                            if (kind == 3) apply(scale * z, offset * z + pan, size.width, size.height)
+                            if (kind == 2) outer?.onPinch?.invoke(pinch, total)
                             e.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                        fingers = maxOf(fingers, e.changes.count { it.pressed })
-                        if (fingers == 1 && scale <= 1f) {
-                            total += e.calculatePan()
-                            if (!vertical && abs(total.y) > viewConfiguration.touchSlop && abs(total.y) > abs(total.x) * 1.5f) vertical = true
-                            if (vertical) {
-                                drag = total.y
+                        } else if (fingers == 1) {
+                            if (scale > 1f) {
+                                apply(scale, offset + pan, size.width, size.height)
                                 e.changes.forEach { if (it.positionChanged()) it.consume() }
+                            } else if ((kind == 0 || kind == 1) && outer != null) {
+                                total += pan
+                                if (kind == 0 && total.getDistance() > viewConfiguration.touchSlop) {
+                                    kind = if (abs(total.y) > abs(total.x) * 1.5f) 1 else 4
+                                }
+                                if (kind == 1) {
+                                    outer?.onDrag?.invoke(total)
+                                    e.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
                             }
                         }
                     } while (e.changes.any { it.pressed })
-                    if (vertical && fingers == 1) {
-                        if (drag > 130.dp.toPx()) down() else if (drag < -90.dp.toPx()) up()
-                    }
-                    drag = 0f
+                    if (kind == 1 || kind == 2) outer?.onRelease?.invoke()
                 }
             }
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(ctx).data(p.uri).size(Size(3000, 3000)).build(),
+            model = ImageRequest.Builder(ctx).data(p.uri).size(Size(3000, 3000))
+                .placeholderMemoryCacheKey("t${p.id}-${p.modified}").build(),
             contentDescription = p.name,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 translationX = offset.x
-                translationY = offset.y + drag
+                translationY = offset.y
             },
         )
     }
@@ -288,7 +510,7 @@ fun VideoPage(p: Photo) {
         }
     }
     AndroidView(
-        factory = { PlayerView(it) },
+        factory = { LayoutInflater.from(it).inflate(R.layout.player, null) as PlayerView },
         update = { it.player = player },
         modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
     )

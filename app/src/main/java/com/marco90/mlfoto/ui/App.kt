@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,7 +130,23 @@ fun Content(start: Screen = Screen.Home, onExit: () -> Unit = {}) {
     val holder = rememberSaveableStateHolder()
     BackHandler(enabled = stack.size > 1) { nav.pop() }
     val current = stack.last()
-    holder.SaveableStateProvider("${stack.size}:${current.hashCode()}") {
+    // Il visualizzatore si apre sopra la schermata precedente, che resta disegnata sotto
+    val overlay = current is Screen.Viewer && stack.size > 1
+    val below = if (overlay) stack.size - 2 else stack.lastIndex
+    Box(Modifier.fillMaxSize()) {
+        key(below, stack[below]) {
+            holder.SaveableStateProvider("${below + 1}:${stack[below].hashCode()}") { Page(nav, stack[below]) }
+        }
+        if (current is Screen.Viewer && overlay) {
+            key(stack.size, current) {
+                holder.SaveableStateProvider("${stack.size}:${current.hashCode()}") { ViewerScreen(nav, current.ids, current.index) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Page(nav: Nav, current: Screen) {
         when (current) {
             Screen.Home -> Home(nav)
             is Screen.Folder -> FolderScreen(nav, current.bucketId, current.title)
@@ -145,7 +163,6 @@ fun Content(start: Screen = Screen.Home, onExit: () -> Unit = {}) {
             is Screen.ServerFile -> ServerFileScreen(nav, current.item)
             is Screen.Sphere -> SphereScreen(nav, current.id)
         }
-    }
 }
 
 @Composable
