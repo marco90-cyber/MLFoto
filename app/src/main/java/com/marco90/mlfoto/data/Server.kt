@@ -2,6 +2,9 @@ package com.marco90.mlfoto.data
 
 import android.content.Context
 import android.util.Log
+import com.marco90.mlfoto.backup.Finder
+import com.marco90.mlfoto.backup.Tailscale
+import com.marco90.mlfoto.backup.unmetered
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,8 +36,11 @@ data class ServerConfig(
 
 data class ServerItem(val name: String, val path: String, val isDir: Boolean, val size: Long, val modified: Long)
 
+/** Password sbagliata: inutile riprovare. */
+class LoginException(message: String) : IOException(message)
+
 /**
- * Collegamento diretto (FTP) al server del backup, in sola lettura.
+ * Collegamento diretto (FTP) al server del backup: sfogliare è in sola lettura, il backup aggiunge file.
  * Le funzioni che usano la rete sono bloccanti: vanno chiamate fuori dal thread principale.
  */
 object Server {
@@ -73,7 +79,8 @@ object Server {
     fun save(c: ServerConfig) {
         app.getSharedPreferences("server", Context.MODE_PRIVATE).edit()
             .putString("host", c.host).putInt("port", c.port).putString("user", c.user)
-            .putString("password", c.password).putString("tailscale", c.tailscale).putString("folder", c.folder).apply()
+            .putString("password", c.password).putString("tailscale", c.tailscale).putString("folder", c.folder)
+            .remove("name").apply()
         checking?.cancel()
         _config.value = c
         _copied.value = emptySet()
@@ -87,7 +94,10 @@ object Server {
 
     // ---------- Collegamento ----------
 
-    private fun open(c: ServerConfig, host: String, timeout: Int): FTPClient {
+    private val prefs get() = app.getSharedPreferences("server", Context.MODE_PRIVATE)
+
+    /** [mlOnly]: la password va solo a un server MLFileManager. */
+    private fun open(c: ServerConfig, host: String, timeout: Int, mlOnly: Boolean = false): FTPClient {
         val f = FTPClient()
         f.controlEncoding = "UTF-8"
         f.connectTimeout = timeout
@@ -96,11 +106,22 @@ object Server {
         try {
             f.connect(host, c.port)
             if (!FTPReply.isPositiveCompletion(f.replyCode)) throw IOException("Il server ha rifiutato la connessione")
+            val hello = f.replyString.trim()
+            if (mlOnly && !hello.startsWith("220 MLFileManager")) throw IOException("All'indirizzo salvato risponde un altro apparecchio")
             f.soTimeout = 30000
             f.sendCommand("OPTS UTF8 ON")
-            if (!f.login(c.user.ifBlank { "anonymous" }, c.password)) throw IOException("Nome utente o password errati")
+            if (!f.login(c.user.ifBlank { "anonymous" }, c.password)) throw LoginException("Nome utente o password errati")
             f.enterLocalPassiveMode()
             f.setFileType(FTP.BINARY_FILE_TYPE)
+            // Nome del server (per ritrovarlo se cambia indirizzo) e suo indirizzo Tailscale
+            if (hello.startsWith("220 MLFileManager")) {
+                val name = hello.substringAfter('|', "").trim()
+                if (name.isNotEmpty()) prefs.edit().putString("name", name).apply()
+                if (_config.value.tailscale.isBlank() && f.sendCommand("SITE", "TAILSCALE") == 200) {
+                    val ip = f.replyString.trim().substringAfter(' ').trim()
+                    if (Tailscale.isTailscaleIp(ip) && ip != c.host) update(_config.value.copy(tailscale = ip))
+                }
+            }
         } catch (e: IOException) {
             try { f.disconnect() } catch (_: Exception) { }
             throw e
@@ -108,19 +129,54 @@ object Server {
         return f
     }
 
-    private fun connect(): FTPClient {
+    /** Salva un indirizzo imparato, senza dimenticare cosa c'è sul server. */
+    private fun update(c: ServerConfig) {
+        prefs.edit().putString("host", c.host).putString("tailscale", c.tailscale).apply()
+        _config.value = c
+    }
+
+    /**
+     * Una nuova connessione: indirizzo di casa, poi (con [search]) ricerca del server in rete, poi Tailscale.
+     */
+    fun dial(search: Boolean = false): FTPClient {
         val c = _config.value
         if (!c.ready) throw IOException("Il server non è impostato")
-        return try {
-            open(c, c.host.trim(), if (c.tailscale.isBlank()) 8000 else 3000)
+        val away = c.tailscale.isNotBlank()
+        val local = try {
+            return open(c, c.host.trim(), if (away) 3000 else 8000, mlOnly = away)
+        } catch (e: LoginException) {
+            if (!away) throw e
+            e
         } catch (e: IOException) {
-            if (c.tailscale.isBlank()) throw IOException("Il server non risponde: ${e.message}")
-            try {
-                open(c, c.tailscale.trim(), 10_000)
-            } catch (e2: IOException) {
-                throw IOException("Il server non risponde, né in casa né con Tailscale: ${e2.message}")
+            e
+        }
+        val name = prefs.getString("name", null)
+        if (search && name != null && unmetered(app)) {
+            val host = Finder.find(app, name, c.port)
+            if (host != null && host != c.host) try {
+                return open(c, host, 5000, mlOnly = true).also { update(_config.value.copy(host = host)) }
+            } catch (e: LoginException) {
+                throw e
+            } catch (_: IOException) {
             }
         }
+        if (!away) throw IOException("Il server non risponde: ${local.message}")
+        Tailscale.connectAndWait(app)
+        return try {
+            open(_config.value, c.tailscale.trim(), 10_000)
+        } catch (e: LoginException) {
+            throw e
+        } catch (e: IOException) {
+            throw IOException("Il server non risponde, né in casa né con Tailscale: ${e.message}")
+        }
+    }
+
+    /** Il backup ha appena copiato questo file. */
+    @Synchronized
+    fun markCopied(key: String) {
+        if (key in _copied.value) return
+        _copied.value = _copied.value + key
+        try { copiedFile.appendText("\n$key") } catch (_: Exception) { }
     }
 
     @Synchronized
@@ -138,7 +194,7 @@ object Server {
         } catch (_: IOException) {
         }
         disconnect()
-        val fresh = connect()
+        val fresh = dial()
         client = fresh
         return try {
             block(fresh)

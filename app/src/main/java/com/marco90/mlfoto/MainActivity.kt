@@ -8,6 +8,8 @@ import androidx.activity.enableEdgeToEdge
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
+import com.marco90.mlfoto.backup.Backup
+import com.marco90.mlfoto.backup.BackupJob
 import com.marco90.mlfoto.data.Albums
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Places
@@ -21,6 +23,8 @@ class MLApp : Application(), ImageLoaderFactory {
         Places.init(this)
         Albums.init(this)
         Server.init(this)
+        Backup.init(this)
+        BackupJob.apply(this)
     }
 
     // Anteprime anche per i video

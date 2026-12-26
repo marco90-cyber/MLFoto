@@ -70,6 +70,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.marco.mltheme.MLSettingsScaffold
+import com.marco90.mlfoto.backup.BackupJob
 import com.marco90.mlfoto.data.Server
 import com.marco90.mlfoto.data.ServerConfig
 import com.marco90.mlfoto.data.ServerItem
@@ -92,6 +93,7 @@ fun ServerSettingsScreen(nav: Nav) {
     var password by rememberSaveable { mutableStateOf(saved.password) }
     var tailscale by rememberSaveable { mutableStateOf(saved.tailscale) }
     var folder by rememberSaveable { mutableStateOf(saved.folder) }
+    val ctx = LocalContext.current
     val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
 
     MLSettingsScaffold("Server", onBack = { nav.pop() }) {
@@ -108,11 +110,12 @@ fun ServerSettingsScreen(nav: Nav) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         )
         OutlinedTextField(tailscale, { tailscale = it.trim() }, field, label = { Text("IP Tailscale (fuori casa, facoltativo)") }, singleLine = true)
-        OutlinedTextField(folder, { folder = it }, field, label = { Text("Cartella del backup") }, singleLine = true)
+        OutlinedTextField(folder, { folder = it }, field, label = { Text("Cartella da sfogliare") }, singleLine = true)
         Button(
             onClick = {
                 Server.save(ServerConfig(host, port.toIntOrNull() ?: 6235, user, password, tailscale, folder.trim().trim('/')))
                 Server.check(force = true)
+                BackupJob.apply(ctx)
             },
             enabled = host.isNotBlank(),
             modifier = field,

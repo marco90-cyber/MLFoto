@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +63,7 @@ sealed interface Screen {
     data class Viewer(val ids: List<Long>, val index: Int) : Screen
     data class Editor(val id: Long) : Screen
     data object Settings : Screen
+    data object Backup : Screen
     data object Trash : Screen
     data object Map : Screen
     data class Selection(val title: String, val ids: List<Long>) : Screen
@@ -154,6 +154,7 @@ private fun Page(nav: Nav, current: Screen) {
             is Screen.Viewer -> ViewerScreen(nav, current.ids, current.index)
             is Screen.Editor -> EditorScreen(nav, current.id)
             Screen.Settings -> SettingsScreen(nav)
+            Screen.Backup -> BackupScreen(nav)
             Screen.Trash -> TrashScreen(nav)
             Screen.Map -> MapScreen(nav)
             is Screen.Selection -> SelectionScreen(nav, current.title, current.ids)
@@ -219,36 +220,4 @@ private fun PermissionScreen(onResult: () -> Unit) {
             ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)))
         }) { Text("Apri le impostazioni dell'app") }
     }
-}
-
-private const val FILE_MANAGER = "com.marco90.mlfilemanager"
-
-/** Apre la pagina di backup di MLFileManager; false se non è installato. */
-fun openBackup(ctx: Context): Boolean = try {
-    ctx.startActivity(
-        Intent(Intent.ACTION_MAIN)
-            .setClassName(FILE_MANAGER, "$FILE_MANAGER.MainActivity")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("mlapps.open", "backup")
-    )
-    true
-} catch (_: Exception) {
-    false
-}
-
-@Composable
-fun MissingFileManagerDialog(onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Serve MLFileManager") },
-        text = { Text("Il backup delle foto lo fa MLFileManager. Installalo e poi torna qui.") },
-        confirmButton = {
-            Button(onClick = {
-                onClose()
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/marco90-cyber/MLFileManager/releases/latest")))
-            }) { Text("Scarica") }
-        },
-        dismissButton = { TextButton(onClick = onClose) { Text("Chiudi") } },
-    )
 }

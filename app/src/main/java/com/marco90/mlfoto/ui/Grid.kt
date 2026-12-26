@@ -475,17 +475,14 @@ fun AlbumPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
 
 @Composable
 fun TimelineScreen(nav: Nav) {
-    val ctx = LocalContext.current
     val photos by Library.photos.collectAsState()
-    var missing by remember { mutableStateOf(false) }
     PhotoGrid(
         nav, "MLFoto", photos,
         actions = {
-            IconButton({ if (!openBackup(ctx)) missing = true }) { Icon(Icons.Outlined.CloudUpload, "Backup") }
+            IconButton({ nav.push(Screen.Backup) }) { Icon(Icons.Outlined.CloudUpload, "Backup") }
             IconButton({ nav.push(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Impostazioni") }
         },
     )
-    if (missing) MissingFileManagerDialog { missing = false }
 }
 
 /** Maniglia a destra: trascinala per scorrere veloce; mostra il mese. */

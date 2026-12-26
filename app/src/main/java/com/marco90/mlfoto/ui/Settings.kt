@@ -50,13 +50,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun SettingsScreen(nav: Nav) {
     val ctx = LocalContext.current
-    var missing by remember { mutableStateOf(false) }
     val serverStatus by Server.status.collectAsState()
     MLSettingsScaffold("Impostazioni", onBack = { nav.pop() }) {
         MLGroup("Foto") {
-            MLNavRow("Backup delle foto", "Si imposta in MLFileManager", icon = Icons.Outlined.CloudUpload) {
-                if (!openBackup(ctx)) missing = true
-            }
+            MLNavRow("Backup delle foto", "Foto, video e album sul server", icon = Icons.Outlined.CloudUpload) { nav.push(Screen.Backup) }
             MLNavRow("Server", "IP e password, per vedere le foto salvate", icon = Icons.Outlined.Dns) { nav.push(Screen.ServerSettings) }
             MLNavRow("Sul server", serverStatus.ifEmpty { "Sfoglia il backup" }, icon = Icons.Outlined.Folder) { nav.push(Screen.ServerFolder("")) }
             MLNavRow("Mappa", "Le foto dove le hai scattate", icon = Icons.Outlined.Map) { nav.push(Screen.Map) }
@@ -68,7 +65,6 @@ fun SettingsScreen(nav: Nav) {
             MLNavRow("Aggiornamenti", "Versione ${AppUpdate.installedName(ctx)}", icon = Icons.Outlined.SystemUpdate) { AppUpdate.open(ctx) }
         }
     }
-    if (missing) MissingFileManagerDialog { missing = false }
 }
 
 /** Cestino di Android: tocca per selezionare, poi ripristina o elimina per sempre. */
