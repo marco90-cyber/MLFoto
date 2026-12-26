@@ -479,7 +479,7 @@ fun TimelineScreen(nav: Nav) {
     PhotoGrid(
         nav, "MLFoto", photos,
         actions = {
-            IconButton({ nav.push(Screen.Backup) }) { Icon(Icons.Outlined.CloudUpload, "Backup") }
+            IconButton({ nav.push(Screen.Cloud) }) { Icon(Icons.Outlined.CloudUpload, "Spazio e backup") }
             IconButton({ nav.push(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Impostazioni") }
         },
     )

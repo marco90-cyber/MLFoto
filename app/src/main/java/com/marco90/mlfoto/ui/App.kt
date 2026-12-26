@@ -64,6 +64,7 @@ sealed interface Screen {
     data class Editor(val id: Long) : Screen
     data object Settings : Screen
     data object Backup : Screen
+    data object Cloud : Screen
     data object Trash : Screen
     data object Map : Screen
     data class Selection(val title: String, val ids: List<Long>) : Screen
@@ -155,6 +156,7 @@ private fun Page(nav: Nav, current: Screen) {
             is Screen.Editor -> EditorScreen(nav, current.id)
             Screen.Settings -> SettingsScreen(nav)
             Screen.Backup -> BackupScreen(nav)
+            Screen.Cloud -> CloudScreen(nav)
             Screen.Trash -> TrashScreen(nav)
             Screen.Map -> MapScreen(nav)
             is Screen.Selection -> SelectionScreen(nav, current.title, current.ids)

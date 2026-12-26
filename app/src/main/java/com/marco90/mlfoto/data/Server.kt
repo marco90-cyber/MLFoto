@@ -80,7 +80,7 @@ object Server {
         app.getSharedPreferences("server", Context.MODE_PRIVATE).edit()
             .putString("host", c.host).putInt("port", c.port).putString("user", c.user)
             .putString("password", c.password).putString("tailscale", c.tailscale).putString("folder", c.folder)
-            .remove("name").apply()
+            .remove("name").remove("total").remove("free").apply()
         checking?.cancel()
         _config.value = c
         _copied.value = emptySet()
@@ -180,6 +180,21 @@ object Server {
 
     fun makeFolder(path: String) = use { f ->
         if (!f.makeDirectory("/$path")) throw IOException("Il server non permette di creare la cartella")
+    }
+
+    /** Spazio (totale, libero) dell'ultima lettura, se il server lo comunica. */
+    fun lastSpace(): Pair<Long, Long>? {
+        val total = prefs.getLong("total", 0)
+        return if (total > 0) total to prefs.getLong("free", 0) else null
+    }
+
+    /** Chiede al server lo spazio della memoria del backup (serve MLFileManager aggiornato). */
+    fun space(folder: String): Pair<Long, Long>? = use { f ->
+        if (f.sendCommand("SITE", "SPACE /$folder") != 200) return@use null
+        val n = f.replyString.trim().split(' ').mapNotNull { it.toLongOrNull() }.takeLast(2)
+        if (n.size < 2 || n[0] <= 0) return@use null
+        prefs.edit().putLong("total", n[0]).putLong("free", n[1]).apply()
+        n[0] to n[1]
     }
 
     /** Il backup ha appena copiato questo file. */

@@ -276,6 +276,14 @@ object Backup {
 
     private fun save(result: String) = update { it.copy(lastRun = System.currentTimeMillis(), lastResult = result) }
 
+    /** Quanti file scelti mancano ancora sul server. */
+    fun pending(photos: List<Photo>, onServer: Set<String>): Int {
+        val journal = journal()
+        val done = if (journal.exists()) journal.readLines().toHashSet() else HashSet()
+        val c = _config.value
+        return photos.count { it.size > 0 && wanted(c, it) && key(it) !in done && Server.key(it) !in onServer }
+    }
+
     // ---------- Scrittura sul server ----------
 
     private class Writer(private val folder: String) {
