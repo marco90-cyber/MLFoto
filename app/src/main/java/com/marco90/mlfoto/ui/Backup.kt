@@ -1,6 +1,17 @@
 package com.marco90.mlfoto.ui
 
 import android.Manifest
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.runtime.produceState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import android.text.format.Formatter
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -27,13 +38,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PhotoAlbum
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
@@ -81,6 +90,8 @@ fun BackupScreen(nav: Nav) {
     val progress by Backup.progress.collectAsState()
     val server by Server.config.collectAsState()
     val photos by Library.photos.collectAsState()
+    fun size(bytes: Long) = Formatter.formatFileSize(ctx, bytes)
+    val copied by Server.copied.collectAsState()
     var choosing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     // Si rilegge tornando nell'app (dopo le richieste di sistema)
@@ -92,6 +103,9 @@ fun BackupScreen(nav: Nav) {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     val free = remember(tick) { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
+    val pending by produceState<Int?>(null, photos, copied, c, running) {
+        value = photos?.let { list -> withContext(Dispatchers.IO) { Backup.pending(list, copied) } }
+    }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (server.ready) Backup.start(manual = true)
     }
@@ -104,10 +118,66 @@ fun BackupScreen(nav: Nav) {
     }
 
     MLSettingsScaffold("Backup foto", onBack = { nav.pop() }) {
-        MLGroup("Backup") {
+        // Riquadro con lo stato e l'azione principale
+        val p = progress
+        val left = pending
+        val done = server.ready && !running && left == 0
+        Surface(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+        ) {
+            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    when {
+                        !server.ready -> Icons.Outlined.CloudOff
+                        running -> Icons.Outlined.CloudUpload
+                        done -> Icons.Outlined.CloudDone
+                        else -> Icons.Outlined.CloudQueue
+                    },
+                    null, Modifier.size(56.dp),
+                )
+                Text(
+                    when {
+                        !server.ready -> "Collega il tuo server"
+                        running -> "Backup in corso"
+                        left == null -> "Controllo…"
+                        left == 0 -> "Backup completato"
+                        left == 1 -> "1 file da salvare"
+                        else -> "$left file da salvare"
+                    },
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
+                )
+                Text(
+                    when {
+                        !server.ready -> "Servono IP, nome utente e password di MLFileManager"
+                        running && p != null -> "${p.files + 1} di ${p.totalFiles} · ${size(p.bytes)} di ${size(p.totalBytes)}\n${p.name}"
+                        running -> "Preparazione…"
+                        c.lastRun == 0L -> "Mai eseguito"
+                        else -> "Ultimo: " + DateFormat.format("d MMM, HH:mm", c.lastRun) + "\n" + c.lastResult
+                    },
+                    Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                )
+                if (running && p != null) LinearProgressIndicator({ p.percent / 100f }, Modifier.fillMaxWidth().padding(top = 16.dp))
+                Button(
+                    onClick = {
+                        when {
+                            !server.ready -> nav.push(Screen.ServerSettings)
+                            running -> Backup.cancel()
+                            else -> run()
+                        }
+                    },
+                    modifier = Modifier.padding(top = 16.dp),
+                ) {
+                    Text(if (!server.ready) "Imposta il server" else if (running) "Ferma" else "Esegui backup ora")
+                }
+            }
+        }
+
+        MLGroup {
             MLSwitchRow(
                 "Backup automatico",
-                if (!server.ready) "Imposta prima il server" else "Parte da solo quando ci sono foto nuove",
+                if (c.auto) "Parte da solo quando ci sono foto nuove" else "Spento",
                 c.auto, icon = Icons.Outlined.Sync,
             ) { on ->
                 if (on && !server.ready) nav.push(Screen.ServerSettings)
@@ -117,49 +187,35 @@ fun BackupScreen(nav: Nav) {
                     if (on) run()
                 }
             }
-            val p = progress
-            MLNavRow(
-                if (running) "Backup in corso… (tocca per fermare)" else "Esegui ora",
-                when {
-                    running && p != null -> "${p.files + 1} di ${p.totalFiles} · ${p.percent}% · ${p.name}"
-                    running -> "Preparazione…"
-                    c.lastRun == 0L -> "Mai eseguito"
-                    else -> DateFormat.format("d MMM, HH:mm", c.lastRun).toString() + " · " + c.lastResult
-                },
-                icon = Icons.Outlined.PlayArrow,
-            ) {
-                when {
-                    !server.ready -> nav.push(Screen.ServerSettings)
-                    running -> Backup.cancel()
-                    else -> run()
-                }
-            }
-            if (p != null) LinearProgressIndicator({ p.percent / 100f }, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        }
-
-        MLGroup("Destinazione") {
-            MLNavRow(
-                "Server",
-                if (server.ready) "${server.host}:${server.port}" else "IP e password di MLFileManager",
-                icon = Icons.Outlined.Dns,
-            ) { nav.push(Screen.ServerSettings) }
-            MLNavRow("Cartella sul server", c.folder.ifEmpty { "/" }, icon = Icons.Outlined.Folder) { editing = true }
         }
 
         MLGroup("Cosa salvare") {
             MLSwitchRow("Foto della fotocamera", "Cartella DCIM", c.photos, icon = Icons.Outlined.Image) { v -> Backup.update { it.copy(photos = v) } }
             MLSwitchRow("Video", "DCIM e Movies", c.videos, icon = Icons.Outlined.Movie) { v -> Backup.update { it.copy(videos = v) } }
-            c.albums.sorted().forEach { path ->
-                MLNavRow(path.trimEnd('/').substringAfterLast('/'), path, icon = Icons.Outlined.Folder, trailing = { Icon(Icons.Outlined.Close, "Togli") }) {
-                    Backup.update { it.copy(albums = it.albums - path) }
-                }
-            }
-            MLNavRow("Altri album", "Per esempio WhatsApp o Download", icon = Icons.Outlined.PhotoAlbum) { choosing = true }
+            MLNavRow(
+                "Altri album",
+                if (c.albums.isEmpty()) "Nessuno" else c.albums.map { it.trimEnd('/').substringAfterLast('/') }.sorted().joinToString(", "),
+                icon = Icons.Outlined.PhotoAlbum,
+            ) { choosing = true }
         }
 
-        MLGroup("Notifiche") {
+        MLGroup("Dove") {
+            MLNavRow(
+                "Server",
+                if (server.ready) "${server.host}:${server.port}" else "Da impostare",
+                icon = Icons.Outlined.Dns,
+            ) { nav.push(Screen.ServerSettings) }
+            MLNavRow("Cartella sul server", c.folder.ifEmpty { "/" }, icon = Icons.Outlined.Folder) { editing = true }
+        }
+
+        MLGroup("Quando") {
             MLChoiceRow(
-                "Avvisi del backup automatico",
+                "Con i dati mobili",
+                listOf(Mobile.PHOTOS to "Foto sì, video su Wi-Fi", Mobile.ALL to "Tutto", Mobile.NONE to "Aspetta il Wi-Fi"),
+                c.mobile,
+            ) { v -> Backup.update { it.copy(mobile = v) } }
+            MLChoiceRow(
+                "Notifiche",
                 listOf(
                     Alerts.DAILY to "Una sola, con il totale di oggi",
                     Alerts.EACH to "Una a ogni backup",
@@ -168,38 +224,30 @@ fun BackupScreen(nav: Nav) {
                 ),
                 c.alerts,
             ) { v -> Backup.update { it.copy(alerts = v) } }
-        }
-
-        MLGroup("Rete e batteria") {
-            MLChoiceRow(
-                "Con i dati mobili",
-                listOf(Mobile.PHOTOS to "Foto sì, video su Wi-Fi", Mobile.ALL to "Tutto", Mobile.NONE to "Aspetta il Wi-Fi"),
-                c.mobile,
-            ) { v -> Backup.update { it.copy(mobile = v) } }
-            MLNavRow(
-                "Senza limiti di batteria",
-                if (free) "Attivo: i video lunghi si copiano anche in background" else "Consigliato: tocca per consentirlo",
+            if (!free) MLNavRow(
+                "Consenti il lavoro in background",
+                "Senza limiti di batteria anche i video lunghi arrivano in fondo",
                 icon = Icons.Outlined.BatteryChargingFull,
             ) {
-                if (!free) try {
+                try {
                     ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName)))
                 } catch (_: Exception) {
                 }
             }
         }
 
-        MLGroup("Altro") {
+        MLGroup("Avanzate") {
             MLNavRow(
                 "Ricontrolla tutto", "Ricopia anche i file che hai tolto dal server", icon = Icons.Outlined.Refresh,
             ) {
                 Backup.forgetCopied()
                 if (server.ready) run()
             }
-            Text(
-                "Copia solo dal telefono al server: non cancella nulla. Se usavi il backup di MLFileManager, spegnilo.",
-                Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall,
-            )
         }
+        Text(
+            "Il backup copia solo dal telefono al server: non cancella nulla.",
+            Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall,
+        )
     }
 
     if (choosing) {
@@ -230,6 +278,7 @@ fun BackupScreen(nav: Nav) {
     if (editing) {
         val choose = { path: String ->
             Backup.update { it.copy(folder = path) }
+            Server.follow(path)
             editing = false
         }
         FolderDialog(c.folder, onDismiss = { editing = false }, onPick = choose)

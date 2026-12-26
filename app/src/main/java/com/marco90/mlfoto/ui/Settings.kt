@@ -26,6 +26,7 @@ import com.marco.mltheme.MLNavRow
 import com.marco.mltheme.MLSettingsScaffold
 import com.marco.mltheme.MLThemeSettingsGroup
 import com.marco90.mlfoto.AppUpdate
+import com.marco90.mlfoto.backup.Backup
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Photo
 import com.marco90.mlfoto.data.Server
@@ -51,13 +52,29 @@ import androidx.compose.ui.unit.dp
 fun SettingsScreen(nav: Nav) {
     val ctx = LocalContext.current
     val serverStatus by Server.status.collectAsState()
+    val server by Server.config.collectAsState()
+    val backup by Backup.config.collectAsState()
+    val running by Backup.running.collectAsState()
     MLSettingsScaffold("Impostazioni", onBack = { nav.pop() }) {
-        MLGroup("Foto") {
-            MLNavRow("Backup delle foto", "Foto, video e album sul server", icon = Icons.Outlined.CloudUpload) { nav.push(Screen.Backup) }
-            MLNavRow("Server", "IP e password, per vedere le foto salvate", icon = Icons.Outlined.Dns) { nav.push(Screen.ServerSettings) }
-            MLNavRow("Sul server", serverStatus.ifEmpty { "Sfoglia il backup" }, icon = Icons.Outlined.Folder) { nav.push(Screen.ServerFolder("")) }
+        MLGroup("Backup") {
+            MLNavRow(
+                "Backup delle foto",
+                when {
+                    running -> "In corso…"
+                    backup.auto -> "Automatico acceso"
+                    else -> "Automatico spento"
+                },
+                icon = Icons.Outlined.CloudUpload,
+            ) { nav.push(Screen.Backup) }
+            MLNavRow(
+                "Server", if (server.ready) "${server.host}:${server.port}" else "Da impostare",
+                icon = Icons.Outlined.Dns,
+            ) { nav.push(Screen.ServerSettings) }
+            MLNavRow("Foto sul server", serverStatus.ifEmpty { "Sfoglia il backup" }, icon = Icons.Outlined.Folder) { nav.push(Screen.ServerFolder("")) }
+        }
+        MLGroup("Libreria") {
             MLNavRow("Mappa", "Le foto dove le hai scattate", icon = Icons.Outlined.Map) { nav.push(Screen.Map) }
-            MLNavRow("Doppioni e simili", "Fai spazio", icon = Icons.Outlined.ContentCopy) { nav.push(Screen.Duplicates) }
+            MLNavRow("Doppioni e simili", "Trova le foto ripetute", icon = Icons.Outlined.ContentCopy) { nav.push(Screen.Duplicates) }
             MLNavRow("Cestino", "Foto e video eliminati", icon = Icons.Outlined.Delete) { nav.push(Screen.Trash) }
         }
         MLThemeSettingsGroup()

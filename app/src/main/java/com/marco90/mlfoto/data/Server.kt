@@ -197,6 +197,20 @@ object Server {
         n[0] to n[1]
     }
 
+    /** La cartella sfogliata e controllata segue quella del backup. */
+    fun follow(backupFolder: String) {
+        val root = if (backupFolder == "Backup" || backupFolder.startsWith("Backup/")) "Backup" else backupFolder
+        val c = _config.value
+        if (root == c.folder) return
+        checking?.cancel()
+        prefs.edit().putString("folder", root).apply()
+        _config.value = c.copy(folder = root)
+        _copied.value = emptySet()
+        copiedFile.delete()
+        lastCheck = 0
+        check()
+    }
+
     /** Il backup ha appena copiato questo file. */
     @Synchronized
     fun markCopied(key: String) {

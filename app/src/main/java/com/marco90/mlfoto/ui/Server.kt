@@ -92,7 +92,6 @@ fun ServerSettingsScreen(nav: Nav) {
     var user by rememberSaveable { mutableStateOf(saved.user) }
     var password by rememberSaveable { mutableStateOf(saved.password) }
     var tailscale by rememberSaveable { mutableStateOf(saved.tailscale) }
-    var folder by rememberSaveable { mutableStateOf(saved.folder) }
     val ctx = LocalContext.current
     val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
 
@@ -110,10 +109,9 @@ fun ServerSettingsScreen(nav: Nav) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         )
         OutlinedTextField(tailscale, { tailscale = it.trim() }, field, label = { Text("IP Tailscale (fuori casa, facoltativo)") }, singleLine = true)
-        OutlinedTextField(folder, { folder = it }, field, label = { Text("Cartella da sfogliare") }, singleLine = true)
         Button(
             onClick = {
-                Server.save(ServerConfig(host, port.toIntOrNull() ?: 6235, user, password, tailscale, folder.trim().trim('/')))
+                Server.save(ServerConfig(host, port.toIntOrNull() ?: 6235, user, password, tailscale, saved.folder))
                 Server.check(force = true)
                 BackupJob.apply(ctx)
             },
