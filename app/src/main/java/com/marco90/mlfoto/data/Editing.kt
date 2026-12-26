@@ -9,6 +9,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
@@ -21,6 +22,24 @@ import kotlin.math.roundToInt
 
 /** Ritaglio in frazioni (0..1) della foto già ruotata. */
 data class Crop(val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f)
+
+/** Tratto disegnato: punti in frazioni della foto, spessore in frazione del lato corto. */
+data class Line(val points: List<Pair<Float, Float>>, val color: Int, val width: Float)
+
+/** Tutte le modifiche scelte nell'editor. */
+data class Edit(
+    val degrees: Int = 0,
+    val flip: Boolean = false,
+    val crop: Crop = Crop(),
+    /** Da -1 a 1, 0 = invariata. */
+    val brightness: Float = 0f,
+    val contrast: Float = 0f,
+    val saturation: Float = 0f,
+    val filter: Int = 0,
+    val lines: List<Line> = emptyList(),
+    /** Lato della copia in percentuale. */
+    val scale: Int = 100,
+)
 
 object Editing {
     /** La foto, già dritta, con il lato lungo ridotto a [maxSide]. */
@@ -38,31 +57,87 @@ object Editing {
         if (degrees % 360 == 0) b
         else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
 
-    /** Luminosità da -1 a 1 (0 = invariata). */
-    fun brightnessMatrix(value: Float): FloatArray {
-        val v = value * 120f
-        return floatArrayOf(
-            1f, 0f, 0f, 0f, v,
-            0f, 1f, 0f, 0f, v,
-            0f, 0f, 1f, 0f, v,
-            0f, 0f, 0f, 1f, 0f,
-        )
+    val filters = listOf("Originale", "B/N", "Seppia", "Caldo", "Freddo", "Vivace", "Sbiadito")
+
+    private fun tint(r: Float, g: Float, b: Float, lift: Float = 0f) = floatArrayOf(
+        r, 0f, 0f, 0f, lift,
+        0f, g, 0f, 0f, lift,
+        0f, 0f, b, 0f, lift,
+        0f, 0f, 0f, 1f, 0f,
+    )
+
+    private fun filterMatrix(filter: Int): ColorMatrix = when (filter) {
+        1 -> ColorMatrix().apply { setSaturation(0f) }
+        2 -> ColorMatrix().apply {
+            setSaturation(0f)
+            postConcat(ColorMatrix(tint(1.08f, 0.95f, 0.75f, 8f)))
+        }
+        3 -> ColorMatrix(tint(1.1f, 1.02f, 0.88f))
+        4 -> ColorMatrix(tint(0.9f, 1f, 1.12f))
+        5 -> ColorMatrix().apply { setSaturation(1.45f) }
+        6 -> ColorMatrix().apply {
+            setSaturation(0.7f)
+            postConcat(ColorMatrix(tint(0.85f, 0.85f, 0.85f, 32f)))
+        }
+        else -> ColorMatrix()
     }
 
+    /** Filtro, saturazione, contrasto e luminosità in un'unica matrice di colore. */
+    fun matrix(e: Edit): FloatArray {
+        val m = filterMatrix(e.filter)
+        m.postConcat(ColorMatrix().apply { setSaturation(1f + e.saturation) })
+        val c = 1f + e.contrast * 0.6f
+        val shift = 128f * (1f - c) + e.brightness * 120f
+        m.postConcat(ColorMatrix(tint(c, c, c, shift)))
+        return m.array
+    }
+
+    fun transform(b: Bitmap, degrees: Int, flip: Boolean): Bitmap =
+        if (degrees % 360 == 0 && !flip) b
+        else Bitmap.createBitmap(
+            b, 0, 0, b.width, b.height,
+            Matrix().apply {
+                postRotate(degrees.toFloat())
+                if (flip) postScale(-1f, 1f)
+            },
+            true,
+        )
+
     /** Salva una copia in DCIM/MLFoto (l'originale non si tocca; DCIM entra nel backup). */
-    fun save(ctx: Context, p: Photo, degrees: Int, crop: Crop, brightness: Float) {
-        val src = rotate(load(ctx, p, 8000), degrees)
+    fun save(ctx: Context, p: Photo, e: Edit) {
+        val src = transform(load(ctx, p, 8000), e.degrees, e.flip)
+        val crop = e.crop
         val x = (crop.left * src.width).roundToInt().coerceIn(0, src.width - 1)
         val y = (crop.top * src.height).roundToInt().coerceIn(0, src.height - 1)
         val w = ((crop.right - crop.left) * src.width).roundToInt().coerceIn(1, src.width - x)
         val h = ((crop.bottom - crop.top) * src.height).roundToInt().coerceIn(1, src.height - y)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        var out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         canvas.drawColor(android.graphics.Color.WHITE)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(ColorMatrix(brightnessMatrix(brightness)))
+            colorFilter = ColorMatrixColorFilter(matrix(e))
         }
         canvas.drawBitmap(src, -x.toFloat(), -y.toFloat(), paint)
+        val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        e.lines.forEach { line ->
+            pen.color = line.color
+            pen.strokeWidth = line.width * minOf(src.width, src.height)
+            val path = Path()
+            line.points.forEachIndexed { i, (px, py) ->
+                val cx = px * src.width - x
+                val cy = py * src.height - y
+                if (i == 0) path.moveTo(cx, cy)
+                path.lineTo(cx, cy)
+            }
+            canvas.drawPath(path, pen)
+        }
+        if (e.scale < 100) {
+            out = Bitmap.createScaledBitmap(out, (w * e.scale / 100).coerceAtLeast(1), (h * e.scale / 100).coerceAtLeast(1), true)
+        }
 
         val cr = ctx.contentResolver
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())

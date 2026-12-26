@@ -10,6 +10,38 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -126,7 +158,7 @@ fun rememberMediaActions(done: () -> Unit = {}): MediaActions {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onServer: Boolean = false) {
+fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)?, onServer: Boolean = false) {
     val ctx = LocalContext.current
     Box(
         Modifier.aspectRatio(1f)
@@ -137,7 +169,8 @@ fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: () -> U
             model = ImageRequest.Builder(ctx).data(p.uri).size(360).memoryCacheKey("t${p.id}-${p.modified}").build(),
             contentDescription = p.name,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().padding(if (selected) 10.dp else 0.dp),
+            modifier = Modifier.fillMaxSize().padding(if (selected) 10.dp else 0.dp)
+                .clip(RoundedCornerShape(if (selected) 14.dp else 0.dp)),
         )
         if (p.video) {
             Icon(Icons.Filled.PlayCircle, "Video", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp))
@@ -171,6 +204,12 @@ fun PhotoGrid(
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("vista", Context.MODE_PRIVATE) }
     var columns by remember { mutableIntStateOf(prefs.getInt("colonne", 4)) }
+    fun setColumns(n: Int) {
+        columns = n.coerceIn(2, 6)
+        prefs.edit().putInt("colonne", columns).apply()
+    }
+    val grid = rememberLazyGridState()
+    val haptic = LocalHapticFeedback.current
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     var addToAlbum by remember { mutableStateOf(false) }
     val media = rememberMediaActions { selected = emptySet() }
@@ -180,6 +219,17 @@ fun PhotoGrid(
     val onServer by Server.copied.collectAsState()
     val days = remember(list, byDay) { if (byDay) list.groupBy { dayOf(it.date) }.toList() else listOf(null to list) }
     val chosen = list.filter { it.id in selected }
+    val indexByKey = remember(list) { list.withIndex().associate { (i, p) -> "${p.video}${p.id}" to i } }
+    val currentList by rememberUpdatedState(list)
+    val currentIndex by rememberUpdatedState(indexByKey)
+    // Scorrimento automatico mentre si seleziona trascinando verso i bordi
+    var autoScroll by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(autoScroll) {
+        while (autoScroll != 0f) {
+            grid.scrollBy(autoScroll)
+            delay(10)
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty()) {
@@ -199,10 +249,7 @@ fun PhotoGrid(
                 navigationIcon = { if (back) IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
                 actions = {
                     actions()
-                    IconButton({
-                        columns = if (columns >= 5) 3 else columns + 1
-                        prefs.edit().putInt("colonne", columns).apply()
-                    }) { Icon(Icons.Outlined.GridView, "Cambia griglia") }
+                    IconButton({ setColumns(if (columns >= 5) 3 else columns + 1) }) { Icon(Icons.Outlined.GridView, "Cambia griglia") }
                 },
             )
         }
@@ -210,24 +257,94 @@ fun PhotoGrid(
         when {
             photos == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             list.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text(empty) }
-            else -> LazyVerticalGrid(
+            else -> Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
+                state = grid,
                 columns = GridCells.Fixed(columns),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                    // Pizzico: cambia le colonne. Tieni premuto e trascina: seleziona
+                    fun indexAt(at: Offset): Int? = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+                        at.x >= it.offset.x && at.x < it.offset.x + it.size.width &&
+                            at.y >= it.offset.y && at.y < it.offset.y + it.size.height
+                    }?.let { currentIndex[it.key] }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var pinch = false
+                        val interrupted = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val e = awaitPointerEvent(PointerEventPass.Initial)
+                                if (e.changes.count { it.pressed } > 1) {
+                                    pinch = true
+                                    break
+                                }
+                                val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!c.pressed || (c.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                            }
+                            true
+                        }
+                        if (pinch) {
+                            var zoom = 1f
+                            do {
+                                val e = awaitPointerEvent(PointerEventPass.Initial)
+                                zoom *= e.calculateZoom()
+                                if (zoom > 1.3f) {
+                                    setColumns(columns - 1)
+                                    zoom = 1f
+                                } else if (zoom < 0.77f) {
+                                    setColumns(columns + 1)
+                                    zoom = 1f
+                                }
+                                e.changes.forEach { it.consume() }
+                            } while (e.changes.any { it.pressed })
+                        } else if (interrupted == null) {
+                            val first = indexAt(down.position) ?: return@awaitEachGesture
+                            val before = selected
+                            // Partendo da una foto già selezionata si deseleziona
+                            val add = currentList[first].id !in before
+                            fun select(to: Int) {
+                                val range = currentList.subList(minOf(first, to), maxOf(first, to) + 1).map { it.id }
+                                selected = if (add) before + range else before - range.toSet()
+                            }
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            select(first)
+                            do {
+                                val e = awaitPointerEvent(PointerEventPass.Initial)
+                                val c = e.changes.firstOrNull { it.id == down.id }
+                                if (c != null) {
+                                    indexAt(c.position)?.let { select(it) }
+                                    val edge = 72.dp.toPx()
+                                    autoScroll = when {
+                                        !c.pressed -> 0f
+                                        c.position.y < edge -> -18f
+                                        c.position.y > size.height - edge -> 18f
+                                        else -> 0f
+                                    }
+                                }
+                                e.changes.forEach { it.consume() }
+                            } while (e.changes.any { it.pressed })
+                            autoScroll = 0f
+                        }
+                    }
+                },
             ) {
                 days.forEach { (day, group) ->
                     if (day != null) item(key = "d$day", span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            dayTitle(day),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                // Tocco sulla data: seleziona tutto il giorno (se c'è già una selezione)
-                                if (selected.isNotEmpty()) selected = selected + group.map { it.id }
-                            }.padding(16.dp, 16.dp, 16.dp, 8.dp),
-                        )
+                        val all = group.all { it.id in selected }
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(dayTitle(day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton({
+                                val ids = group.map { it.id }
+                                selected = if (all) selected - ids.toSet() else selected + ids
+                            }) {
+                                Icon(
+                                    if (all) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
+                                    "Seleziona il giorno",
+                                    tint = if (all) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
+                        }
                     }
                     items(group, key = { "${it.video}${it.id}" }) { p ->
                         Thumb(
@@ -236,11 +353,13 @@ fun PhotoGrid(
                                 if (selected.isEmpty()) nav.push(Screen.Viewer(list.map { it.id }, list.indexOf(p)))
                                 else selected = if (p.id in selected) selected - p.id else selected + p.id
                             },
-                            onLongClick = { selected = selected + p.id },
+                            onLongClick = null,
                             onServer = Server.key(p) in onServer,
                         )
                     }
                 }
+            }
+            if (list.size > 60) FastScroller(grid, list)
             }
         }
     }
@@ -287,4 +406,51 @@ fun TimelineScreen(nav: Nav) {
         },
     )
     if (missing) MissingFileManagerDialog { missing = false }
+}
+
+/** Maniglia a destra: trascinala per scorrere veloce; mostra il mese. */
+@Composable
+private fun BoxScope.FastScroller(grid: LazyGridState, list: List<Photo>) {
+    val scope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
+    var fraction by remember { mutableFloatStateOf(0f) }
+    val visible = dragging || grid.isScrollInProgress
+    val total = grid.layoutInfo.totalItemsCount
+    val shown = if (dragging) fraction else if (total > 0) grid.firstVisibleItemIndex / total.toFloat() else 0f
+    if (!visible) return
+    BoxWithConstraints(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(180.dp)) {
+        val handle = with(LocalDensity.current) { 56.dp.toPx() }
+        val space = (constraints.maxHeight - handle).coerceAtLeast(1f)
+        val first = grid.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item -> list.firstOrNull { "${it.video}${it.id}" == item.key } }
+        Row(Modifier.align(Alignment.TopEnd).offset { IntOffset(0, (shown * space).roundToInt()) }, verticalAlignment = Alignment.CenterVertically) {
+            if (dragging && first != null) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Text(
+                        DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ITALY).format(dayOf(first.date)),
+                        Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            Box(
+                Modifier.padding(start = 8.dp).size(width = 28.dp, height = 56.dp)
+                    .clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+                    .pointerInput(space) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                dragging = true
+                                fraction = grid.firstVisibleItemIndex / grid.layoutInfo.totalItemsCount.coerceAtLeast(1).toFloat()
+                            },
+                            onDragEnd = { dragging = false },
+                            onDragCancel = { dragging = false },
+                        ) { change, dy ->
+                            change.consume()
+                            fraction = (fraction + dy / space).coerceIn(0f, 1f)
+                            val count = grid.layoutInfo.totalItemsCount
+                            scope.launch { grid.scrollToItem((fraction * (count - 1)).roundToInt().coerceAtLeast(0)) }
+                        }
+                    }
+            )
+        }
+    }
 }

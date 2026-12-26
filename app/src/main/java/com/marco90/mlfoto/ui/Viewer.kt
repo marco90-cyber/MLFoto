@@ -33,6 +33,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,12 +44,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -72,6 +75,7 @@ import com.marco90.mlfoto.data.Special
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -102,7 +106,10 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
         HorizontalPager(pager, userScrollEnabled = !zoomed, key = { list[it.coerceIn(0, list.lastIndex)].id }) { page ->
             val p = list[page.coerceIn(0, list.lastIndex)]
             if (p.video && page == pager.settledPage) VideoPage(p)
-            else ImagePage(p, active = page == pager.settledPage, onTap = { bars = !bars }, onZoom = { zoomed = it })
+            else ImagePage(
+                p, active = page == pager.settledPage, onTap = { bars = !bars }, onZoom = { zoomed = it },
+                onSwipeDown = { nav.pop() }, onSwipeUp = { info = true },
+            )
         }
         // Foto a 360° e in movimento
         var sphere by remember { mutableStateOf(false) }
@@ -137,10 +144,10 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
                     .fillMaxWidth().background(Color(0x88000000)).navigationBarsPadding(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                IconButton({ share(ctx, listOf(current)) }) { Icon(Icons.Outlined.Share, "Condividi", tint = Color.White) }
-                if (!current.video) IconButton({ nav.push(Screen.Editor(current.id)) }) { Icon(Icons.Outlined.Edit, "Modifica", tint = Color.White) }
-                IconButton({ addToAlbum = true }) { Icon(Icons.Outlined.PlaylistAdd, "Aggiungi a un album", tint = Color.White) }
-                IconButton({ media.trash(listOf(current)) }) { Icon(Icons.Outlined.Delete, "Nel cestino", tint = Color.White) }
+                Action(Icons.Outlined.Share, "Condividi") { share(ctx, listOf(current)) }
+                if (!current.video) Action(Icons.Outlined.Edit, "Modifica") { nav.push(Screen.Editor(current.id)) }
+                Action(Icons.Outlined.PlaylistAdd, "Album") { addToAlbum = true }
+                Action(Icons.Outlined.Delete, "Elimina") { media.trash(listOf(current)) }
             }
         }
     }
@@ -179,10 +186,20 @@ private fun Info(p: Photo) {
 }
 
 @Composable
-fun ImagePage(p: Photo, active: Boolean, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
+fun ImagePage(
+    p: Photo,
+    active: Boolean,
+    onTap: () -> Unit,
+    onZoom: (Boolean) -> Unit,
+    onSwipeDown: () -> Unit = {},
+    onSwipeUp: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     var scale by remember(p.id) { mutableFloatStateOf(1f) }
     var offset by remember(p.id) { mutableStateOf(Offset.Zero) }
+    var drag by remember(p.id) { mutableFloatStateOf(0f) }
+    val down by rememberUpdatedState(onSwipeDown)
+    val up by rememberUpdatedState(onSwipeUp)
     fun apply(newScale: Float, newOffset: Offset, width: Int, height: Int) {
         scale = newScale.coerceIn(1f, 6f)
         val x = width * (scale - 1) / 2
@@ -205,9 +222,13 @@ fun ImagePage(p: Photo, active: Boolean, onTap: () -> Unit, onZoom: (Boolean) ->
                 )
             }
             .pointerInput(p.id) {
-                // Due dita per ingrandire; con la foto ingrandita un dito la sposta
+                // Due dita per ingrandire; con la foto ingrandita un dito la sposta.
+                // Senza zoom: giù chiude, su mostra le informazioni
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    var total = Offset.Zero
+                    var vertical = false
+                    var fingers = 1
                     do {
                         val e = awaitPointerEvent()
                         if (e.changes.count { it.pressed } > 1 || scale > 1f) {
@@ -215,7 +236,20 @@ fun ImagePage(p: Photo, active: Boolean, onTap: () -> Unit, onZoom: (Boolean) ->
                             apply(scale * zoom, offset * zoom + e.calculatePan(), size.width, size.height)
                             e.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
+                        fingers = maxOf(fingers, e.changes.count { it.pressed })
+                        if (fingers == 1 && scale <= 1f) {
+                            total += e.calculatePan()
+                            if (!vertical && abs(total.y) > viewConfiguration.touchSlop && abs(total.y) > abs(total.x) * 1.5f) vertical = true
+                            if (vertical) {
+                                drag = total.y
+                                e.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        }
                     } while (e.changes.any { it.pressed })
+                    if (vertical && fingers == 1) {
+                        if (drag > 130.dp.toPx()) down() else if (drag < -90.dp.toPx()) up()
+                    }
+                    drag = 0f
                 }
             }
     ) {
@@ -227,7 +261,7 @@ fun ImagePage(p: Photo, active: Boolean, onTap: () -> Unit, onZoom: (Boolean) ->
                 scaleX = scale
                 scaleY = scale
                 translationX = offset.x
-                translationY = offset.y
+                translationY = offset.y + drag
             },
         )
     }
@@ -289,4 +323,12 @@ private fun MotionPlayer(file: File, onEnd: () -> Unit) {
         update = { it.player = player },
         modifier = Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onEnd),
     )
+}
+
+@Composable
+private fun Action(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(Modifier.clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = Color.White)
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+    }
 }
