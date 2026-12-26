@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -27,6 +28,7 @@ import com.marco.mltheme.MLSettingsScaffold
 import com.marco.mltheme.MLThemeSettingsGroup
 import com.marco90.mlfoto.AppUpdate
 import com.marco90.mlfoto.backup.Backup
+import com.marco90.mlfoto.data.HomeFolders
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Photo
 import com.marco90.mlfoto.data.Server
@@ -55,6 +57,7 @@ fun SettingsScreen(nav: Nav) {
     val server by Server.config.collectAsState()
     val backup by Backup.config.collectAsState()
     val running by Backup.running.collectAsState()
+    var folders by remember { mutableStateOf(false) }
     MLSettingsScaffold("Impostazioni", onBack = { nav.pop() }) {
         MLGroup("Backup") {
             MLNavRow(
@@ -73,6 +76,11 @@ fun SettingsScreen(nav: Nav) {
             MLNavRow("Foto sul server", serverStatus.ifEmpty { "Sfoglia il backup" }, icon = Icons.Outlined.Folder) { nav.push(Screen.ServerFolder("")) }
         }
         MLGroup("Libreria") {
+            MLNavRow(
+                "Cartelle nella Home",
+                if (HomeFolders.all) "Tutte" else if (HomeFolders.extra.isEmpty()) "Solo DCIM" else "DCIM e altre ${HomeFolders.extra.size}",
+                icon = Icons.Outlined.PhotoLibrary,
+            ) { folders = true }
             MLNavRow("Mappa", "Le foto dove le hai scattate", icon = Icons.Outlined.Map) { nav.push(Screen.Map) }
             MLNavRow("Doppioni e simili", "Trova le foto ripetute", icon = Icons.Outlined.ContentCopy) { nav.push(Screen.Duplicates) }
             MLNavRow("Cestino", "Foto e video eliminati", icon = Icons.Outlined.Delete) { nav.push(Screen.Trash) }
@@ -82,6 +90,7 @@ fun SettingsScreen(nav: Nav) {
             MLNavRow("Aggiornamenti", "Versione ${AppUpdate.installedName(ctx)}", icon = Icons.Outlined.SystemUpdate) { AppUpdate.open(ctx) }
         }
     }
+    if (folders) HomeFoldersDialog { folders = false }
 }
 
 /** Cestino di Android: tocca per selezionare, poi ripristina o elimina per sempre. */

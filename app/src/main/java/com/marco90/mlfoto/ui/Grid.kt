@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.marco90.mlfoto.data.Albums
+import com.marco90.mlfoto.data.HomeFolders
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Photo
 import com.marco90.mlfoto.data.Server
@@ -475,7 +476,10 @@ fun AlbumPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
 
 @Composable
 fun TimelineScreen(nav: Nav) {
-    val photos by Library.photos.collectAsState()
+    val library by Library.photos.collectAsState()
+    val all = HomeFolders.all
+    val extra = HomeFolders.extra
+    val photos = remember(library, all, extra) { library?.filter { HomeFolders.shows(it) } }
     PhotoGrid(
         nav, "MLFoto", photos,
         actions = {

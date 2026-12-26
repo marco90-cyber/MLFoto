@@ -11,6 +11,7 @@ import coil.decode.VideoFrameDecoder
 import com.marco90.mlfoto.backup.Backup
 import com.marco90.mlfoto.backup.BackupJob
 import com.marco90.mlfoto.data.Albums
+import com.marco90.mlfoto.data.HomeFolders
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Places
 import com.marco90.mlfoto.data.Server
@@ -20,6 +21,7 @@ class MLApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Library.init(this)
+        HomeFolders.init(this)
         Places.init(this)
         Albums.init(this)
         Server.init(this)
