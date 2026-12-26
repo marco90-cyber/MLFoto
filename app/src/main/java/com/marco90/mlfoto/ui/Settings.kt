@@ -4,8 +4,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.DeleteForever
@@ -31,7 +29,6 @@ import com.marco90.mlfoto.backup.Backup
 import com.marco90.mlfoto.data.HomeFolders
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Photo
-import com.marco90.mlfoto.data.Server
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -53,8 +50,6 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun SettingsScreen(nav: Nav) {
     val ctx = LocalContext.current
-    val serverStatus by Server.status.collectAsState()
-    val server by Server.config.collectAsState()
     val backup by Backup.config.collectAsState()
     val running by Backup.running.collectAsState()
     var folders by remember { mutableStateOf(false) }
@@ -69,11 +64,6 @@ fun SettingsScreen(nav: Nav) {
                 },
                 icon = Icons.Outlined.CloudUpload,
             ) { nav.push(Screen.Backup) }
-            MLNavRow(
-                "Server", if (server.ready) "${server.host}:${server.port}" else "Da impostare",
-                icon = Icons.Outlined.Dns,
-            ) { nav.push(Screen.ServerSettings) }
-            MLNavRow("Foto sul server", serverStatus.ifEmpty { "Sfoglia il backup" }, icon = Icons.Outlined.Folder) { nav.push(Screen.ServerFolder("")) }
         }
         MLGroup("Libreria") {
             MLNavRow(

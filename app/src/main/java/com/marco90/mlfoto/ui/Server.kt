@@ -1,6 +1,13 @@
 package com.marco90.mlfoto.ui
 
 import android.content.ContentValues
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.filled.CheckCircle
+import com.marco90.mlfoto.backup.Finder
+import com.marco.mltheme.MLNavRow
+import com.marco.mltheme.MLGroup
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -85,6 +92,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun ServerSettingsScreen(nav: Nav) {
+    val ctx = LocalContext.current
     val saved by Server.config.collectAsState()
     val status by Server.status.collectAsState()
     var host by rememberSaveable { mutableStateOf(saved.host) }
@@ -92,23 +100,65 @@ fun ServerSettingsScreen(nav: Nav) {
     var user by rememberSaveable { mutableStateOf(saved.user) }
     var password by rememberSaveable { mutableStateOf(saved.password) }
     var tailscale by rememberSaveable { mutableStateOf(saved.tailscale) }
-    val ctx = LocalContext.current
-    val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var found by remember { mutableStateOf(emptyList<Finder.Found>()) }
+    var searching by remember { mutableStateOf(false) }
+    var round by remember { mutableStateOf(0) }
+    val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+
+    LaunchedEffect(round) {
+        searching = true
+        found = emptyList()
+        val results = java.util.concurrent.ConcurrentHashMap<String, Finder.Found>()
+        val job = launch(Dispatchers.IO) {
+            Finder.search(ctx.applicationContext, 6235) { results[it.host] = it }
+        }
+        // L'elenco si aggiorna man mano che arrivano le risposte
+        while (job.isActive) {
+            delay(300)
+            found = results.values.sortedBy { it.name.lowercase() }
+        }
+        found = results.values.sortedBy { it.name.lowercase() }
+        searching = false
+    }
 
     MLSettingsScaffold("Server", onBack = { nav.pop() }) {
-        Text("Sono i dati di «Accesso da rete» di MLFileManager sul server.", field)
-        OutlinedTextField(host, { host = it.trim() }, field, label = { Text("Indirizzo IP") }, singleLine = true)
-        OutlinedTextField(
-            port, { port = it.filter(Char::isDigit) }, field, label = { Text("Porta") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
+        MLGroup("Dispositivi trovati in rete") {
+            found.forEach { f ->
+                MLNavRow(
+                    f.name, "${f.host}:${f.port}",
+                    icon = Icons.Outlined.Dns,
+                    trailing = { if (f.host == host) Icon(Icons.Filled.CheckCircle, "Scelto", tint = MaterialTheme.colorScheme.primary) },
+                ) {
+                    // Un altro server: l'indirizzo Tailscale di prima non vale più
+                    if (f.host != host) tailscale = ""
+                    host = f.host
+                    port = f.port.toString()
+                    manual = false
+                }
+            }
+            MLNavRow(
+                if (searching) "Ricerca in corso…" else "Cerca di nuovo",
+                if (found.isEmpty() && !searching) "Nessuno: accendi l'Accesso da rete in MLFileManager sull'altro dispositivo" else null,
+                trailing = { if (searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
+            ) { if (!searching) round++ }
+        }
+
+        if (host.isNotBlank() && !manual) Text("Server scelto: $host:$port", field)
         OutlinedTextField(user, { user = it.trim() }, field, label = { Text("Nome utente") }, singleLine = true)
         OutlinedTextField(
             password, { password = it }, field, label = { Text("Password") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         )
-        OutlinedTextField(tailscale, { tailscale = it.trim() }, field, label = { Text("IP Tailscale (fuori casa, facoltativo)") }, singleLine = true)
+        if (manual) {
+            OutlinedTextField(host, { host = it.trim() }, field, label = { Text("Indirizzo IP") }, singleLine = true)
+            OutlinedTextField(
+                port, { port = it.filter(Char::isDigit) }, field, label = { Text("Porta") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            OutlinedTextField(tailscale, { tailscale = it.trim() }, field, label = { Text("IP Tailscale (fuori casa, facoltativo)") }, singleLine = true)
+        }
         Button(
             onClick = {
                 Server.save(ServerConfig(host, port.toIntOrNull() ?: 6235, user, password, tailscale, saved.folder))
@@ -119,6 +169,7 @@ fun ServerSettingsScreen(nav: Nav) {
             modifier = field,
         ) { Text("Salva e prova") }
         if (status.isNotEmpty()) Text(status, field)
+        TextButton({ manual = !manual }, field) { Text(if (manual) "Nascondi i dati a mano" else "Inserisci a mano") }
     }
 }
 

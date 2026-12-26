@@ -67,6 +67,76 @@ object Tailscale {
  * poi oltre il modem (telefono in tethering USB su un router). Bloccante.
  */
 object Finder {
+    /** Un server trovato in rete. */
+    data class Found(val name: String, val host: String, val port: Int)
+
+    /** Cerca tutti i server MLFileManager con l'Accesso da rete acceso; [onFound] arriva man mano. Bloccante. */
+    fun search(ctx: Context, port: Int, onFound: (Found) -> Unit) {
+        val own = ownAddresses()
+        val report = { f: Found -> if (f.host !in own) onFound(f) }
+        nearby(ctx, report)
+        // Oltre il modem non arriva l'annuncio: si prova indirizzo per indirizzo
+        val external = routerExternalIp(ctx) ?: return
+        val prefix = external.substringBeforeLast('.')
+        val pool = Executors.newFixedThreadPool(48)
+        try {
+            pool.invokeAll((1..254).map { "$prefix.$it" }.filter { it != external }.map { ip ->
+                Callable { greeting(ip, port)?.let { report(Found(it.ifEmpty { ip }, ip, port)) } }
+            })
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun ownAddresses(): Set<String> = try {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .flatMap { it.inetAddresses.toList() }.mapNotNull { it.hostAddress }.toSet()
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    /** Ascolta gli annunci per qualche secondo, poi chiede l'indirizzo di ognuno (uno alla volta). */
+    private fun nearby(ctx: Context, onFound: (Found) -> Unit) {
+        val nsd = ctx.getSystemService(NsdManager::class.java) ?: return
+        val services = java.util.concurrent.LinkedBlockingQueue<NsdServiceInfo>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(t: String) {}
+            override fun onDiscoveryStopped(t: String) {}
+            override fun onStartDiscoveryFailed(t: String, code: Int) {}
+            override fun onStopDiscoveryFailed(t: String, code: Int) {}
+            override fun onServiceLost(s: NsdServiceInfo) {}
+            override fun onServiceFound(s: NsdServiceInfo) {
+                services.add(s)
+            }
+        }
+        try {
+            nsd.discoverServices("_mlfilemanager._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            val end = System.currentTimeMillis() + 5000
+            while (true) {
+                val left = end - System.currentTimeMillis()
+                if (left <= 0) break
+                val service = services.poll(left, TimeUnit.MILLISECONDS) ?: break
+                val done = CountDownLatch(1)
+                @Suppress("DEPRECATION")
+                nsd.resolveService(service, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, code: Int) = done.countDown()
+                    override fun onServiceResolved(info: NsdServiceInfo) {
+                        hostOf(info)?.let { onFound(Found(info.serviceName, it, info.port)) }
+                        done.countDown()
+                    }
+                })
+                done.await(3, TimeUnit.SECONDS)
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { nsd.stopServiceDiscovery(listener) } catch (_: Exception) { }
+        }
+    }
+
     fun find(ctx: Context, name: String, port: Int): String? = mdns(ctx, name) ?: behindModem(ctx, name, port)
 
     private fun mdns(ctx: Context, name: String): String? {

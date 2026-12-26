@@ -1,6 +1,7 @@
 package com.marco90.mlfoto.ui
 
 import android.Manifest
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.produceState
 import androidx.compose.material3.Surface
@@ -150,7 +151,7 @@ fun BackupScreen(nav: Nav) {
                 )
                 Text(
                     when {
-                        !server.ready -> "Servono IP, nome utente e password di MLFileManager"
+                        !server.ready -> "Scegli il dispositivo e scrivi utente e password"
                         running && p != null -> "${p.files + 1} di ${p.totalFiles} · ${size(p.bytes)} di ${size(p.totalBytes)}\n${p.name}"
                         running -> "Preparazione…"
                         c.lastRun == 0L -> "Mai eseguito"
@@ -206,6 +207,7 @@ fun BackupScreen(nav: Nav) {
                 icon = Icons.Outlined.Dns,
             ) { nav.push(Screen.ServerSettings) }
             MLNavRow("Cartella sul server", c.folder.ifEmpty { "/" }, icon = Icons.Outlined.Folder) { editing = true }
+            MLNavRow("Foto sul server", "Sfoglia il backup", icon = Icons.Outlined.PhotoLibrary) { nav.push(Screen.ServerFolder("")) }
         }
 
         MLGroup("Quando") {
