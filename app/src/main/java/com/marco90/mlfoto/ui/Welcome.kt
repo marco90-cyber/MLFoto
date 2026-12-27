@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Place
@@ -74,6 +75,8 @@ fun WelcomeScreen(changed: Int, onChange: () -> Unit, onDone: () -> Unit) {
     val photos = remember(changed) { ctx.canRead() }
     val location = remember(changed) { ctx.granted(Manifest.permission.ACCESS_MEDIA_LOCATION) }
     val notify = remember(changed) { Build.VERSION.SDK_INT < 33 || ctx.granted(Manifest.permission.POST_NOTIFICATIONS) }
+    val here = remember(changed) { ctx.granted(Manifest.permission.ACCESS_COARSE_LOCATION) }
+    val hereList = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     val battery = remember(changed) { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
 
     fun openBattery() {
@@ -110,12 +113,13 @@ fun WelcomeScreen(changed: Int, onChange: () -> Unit, onDone: () -> Unit) {
             Permission("Posizione nelle foto", "Per la mappa, la ricerca per luogo e il backup", Icons.Outlined.Place, location) {
                 request(photoPermissions() + Manifest.permission.ACCESS_MEDIA_LOCATION)
             }
+            Permission("Posizione attuale", "Per aprire la mappa dove ti trovi", Icons.Outlined.MyLocation, here) { request(hereList) }
             if (Build.VERSION.SDK_INT >= 33) Permission("Notifiche", "Per seguire il backup", Icons.Outlined.Notifications, notify) {
                 request(listOf(Manifest.permission.POST_NOTIFICATIONS))
             }
             Permission("Lavoro in background", "Il backup non si ferma a metà", Icons.Outlined.BatteryChargingFull, battery) { openBattery() }
         }
-        val missing = !photos || !location || !notify || !battery
+        val missing = !photos || !location || !here || !notify || !battery
         if (missing) Button(
             onClick = {
                 val list = buildList {
@@ -123,6 +127,7 @@ fun WelcomeScreen(changed: Int, onChange: () -> Unit, onDone: () -> Unit) {
                         addAll(photoPermissions())
                         add(Manifest.permission.ACCESS_MEDIA_LOCATION)
                     }
+                    if (!here) addAll(hereList)
                     if (Build.VERSION.SDK_INT >= 33 && !notify) add(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 if (list.isEmpty()) openBattery()

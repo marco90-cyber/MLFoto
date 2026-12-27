@@ -1,6 +1,16 @@
 package com.marco90.mlfoto.ui
 
 import android.content.Context
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.ui.Alignment
 import android.text.format.DateFormat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -111,6 +121,41 @@ private fun cluster(points: List<Pair<Photo, Place>>, zoom: Int): List<Pin> {
     }
 }
 
+private val locationPermissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+
+private fun Context.canLocate() = locationPermissions.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+/** Dove ti trovi: prima l'ultima posizione nota, poi quella aggiornata. false se la posizione è spenta. */
+@SuppressLint("MissingPermission")
+private fun locate(ctx: Context, onFound: (GeoPoint) -> Unit): Boolean {
+    val manager = ctx.getSystemService(LocationManager::class.java) ?: return false
+    if (!manager.isLocationEnabled) return false
+    val providers = manager.getProviders(true).filter { it != LocationManager.PASSIVE_PROVIDER }
+    providers.mapNotNull { try { manager.getLastKnownLocation(it) } catch (_: Exception) { null } }
+        .maxByOrNull { it.time }?.let { onFound(GeoPoint(it.latitude, it.longitude)) }
+    val provider = listOf("fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER).firstOrNull { it in providers }
+        ?: return true
+    try {
+        manager.getCurrentLocation(provider, null, ctx.mainExecutor) { l -> if (l != null) onFound(GeoPoint(l.latitude, l.longitude)) }
+    } catch (_: Exception) {
+    }
+    return true
+}
+
+/** Il pallino blu "sei qui". */
+private fun dot(ctx: Context): BitmapDrawable {
+    val d = ctx.resources.displayMetrics.density
+    val side = (24 * d).roundToInt()
+    val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+    val c = Canvas(out)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = Color.WHITE
+    c.drawCircle(side / 2f, side / 2f, 11 * d, paint)
+    paint.color = Color.rgb(26, 115, 232)
+    c.drawCircle(side / 2f, side / 2f, 8 * d, paint)
+    return BitmapDrawable(ctx.resources, out)
+}
+
 /** Mappa come in Google Foto: a tutto schermo, con sotto le foto della zona che si sta guardando. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +172,10 @@ fun MapScreen(nav: Nav) {
     var moved by remember { mutableIntStateOf(0) }
     var area by remember { mutableStateOf<BoundingBox?>(null) }
     val dark = isSystemInDarkTheme()
+    // Il centro si può impostare solo dopo che la mappa ha una misura, altrimenti finisce nell'oceano
+    var ready by remember { mutableStateOf(false) }
+    var me by remember { mutableStateOf<GeoPoint?>(null) }
+    var wentToMe by rememberSaveable { mutableStateOf(false) }
 
     val map = remember {
         Configuration.getInstance().load(ctx, ctx.getSharedPreferences("mappa", Context.MODE_PRIVATE))
@@ -137,13 +186,14 @@ fun MapScreen(nav: Nav) {
             isTilesScaledToDpi = true
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 3.0
-            addOnFirstLayoutListener { _, _, _, _, _ -> moved++ }
+            addOnFirstLayoutListener { _, _, _, _, _ -> ready = true }
         }
     }
     LaunchedEffect(dark) { map.overlayManager.tilesOverlay.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null) }
     // Si parte dal luogo della foto più recente
-    LaunchedEffect(points.isNotEmpty()) {
-        if (zoom == 0.0) {
+    LaunchedEffect(ready, points.isNotEmpty()) {
+        if (!ready) return@LaunchedEffect
+        if (zoom == 0.0 || (!wentToMe && me == null && points.isNotEmpty() && lat == 42.0)) {
             val first = points.firstOrNull()?.second
             zoom = if (first == null) 5.0 else 11.0
             lat = first?.lat ?: 42.0
@@ -156,6 +206,7 @@ fun MapScreen(nav: Nav) {
     DisposableEffect(map) {
         val listener = object : MapListener {
             private fun remember(): Boolean {
+                if (!ready || zoom == 0.0) return false
                 zoom = map.zoomLevelDouble
                 lat = map.mapCenter.latitude
                 lon = map.mapCenter.longitude
@@ -173,12 +224,40 @@ fun MapScreen(nav: Nav) {
             map.onDetach()
         }
     }
+    fun goToMe(point: GeoPoint) {
+        wentToMe = true
+        zoom = 13.0
+        lat = point.latitude
+        lon = point.longitude
+        map.controller.setZoom(zoom)
+        map.controller.setCenter(point)
+        moved++
+    }
+    fun find(move: Boolean) {
+        var go = move
+        val on = locate(ctx) { point ->
+            me = point
+            if (go) {
+                go = false
+                goToMe(point)
+            }
+        }
+        if (!on && move && wentToMe) Toast.makeText(ctx, "Attiva la posizione del telefono", Toast.LENGTH_SHORT).show()
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (ctx.canLocate()) find(move = true)
+    }
+    LaunchedEffect(ready) {
+        if (!ready) return@LaunchedEffect
+        // La prima volta si apre dove sei
+        if (ctx.canLocate()) find(move = !wentToMe) else if (!wentToMe) ask.launch(locationPermissions)
+    }
     // Si aspetta che il dito si fermi un attimo
     LaunchedEffect(moved) {
         delay(200)
         if (map.width > 0) area = map.boundingBox
     }
-    LaunchedEffect(points, zoom.toInt()) {
+    LaunchedEffect(points, zoom.toInt(), me) {
         if (zoom == 0.0) return@LaunchedEffect
         val pins = withContext(Dispatchers.IO) {
             cluster(points, zoom.toInt()).sortedByDescending { it.photos.size }.take(150).map { it to icon(ctx, it.photos.first(), it.photos.size) }
@@ -198,6 +277,15 @@ fun MapScreen(nav: Nav) {
                     if (pin.photos.size > 1 && map.zoomLevelDouble >= 18.0) nav.push(Screen.Selection("${pin.photos.size} foto qui", pin.photos.map { it.id }))
                     true
                 }
+            })
+        }
+        me?.let { point ->
+            map.overlays.add(Marker(map).apply {
+                position = point
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                icon = dot(ctx)
+                setInfoWindow(null)
+                setOnMarkerClickListener { _, _ -> true }
             })
         }
         map.invalidate()
@@ -256,6 +344,20 @@ fun MapScreen(nav: Nav) {
             FilledTonalIconButton({ nav.pop() }, Modifier.statusBarsPadding().padding(12.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro")
             }
+            FilledTonalIconButton(
+                onClick = {
+                    when {
+                        !ctx.canLocate() -> ask.launch(locationPermissions)
+                        ctx.getSystemService(LocationManager::class.java)?.isLocationEnabled != true ->
+                            Toast.makeText(ctx, "Attiva la posizione del telefono", Toast.LENGTH_SHORT).show()
+                        else -> {
+                            me?.let(::goToMe)
+                            find(move = me == null)
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = peek + 16.dp).size(52.dp),
+            ) { Icon(Icons.Outlined.MyLocation, "La mia posizione") }
         }
     }
 }
