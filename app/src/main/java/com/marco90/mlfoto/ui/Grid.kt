@@ -1,5 +1,9 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.ui.graphics.Brush
+import com.marco90.mlfoto.data.Stacks
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -158,8 +162,8 @@ private fun sections(list: List<Photo>, byDay: Boolean, byMonth: Boolean): List<
     else listOf(null to list)
 
 /** Posizione di ogni foto nella griglia, contando i titoli. */
-private fun positions(groups: List<Pair<LocalDate?, List<Photo>>>): kotlin.collections.Map<Long, Int> {
-    var i = 0
+private fun positions(groups: List<Pair<LocalDate?, List<Photo>>>, start: Int = 0): kotlin.collections.Map<Long, Int> {
+    var i = start
     return buildMap {
         groups.forEach { (d, g) ->
             if (d != null) i++
@@ -215,7 +219,7 @@ fun rememberMediaActions(done: () -> Unit = {}): MediaActions {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)?, onServer: Boolean = false) {
+fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)?, onServer: Boolean = false, stack: Int = 0) {
     val ctx = LocalContext.current
     DisposableEffect(p.id) { onDispose { Hero.bounds.remove(p.id) } }
     Box(
@@ -236,6 +240,12 @@ fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> 
             modifier = Modifier.fillMaxSize().padding(if (selected) 10.dp else 0.dp)
                 .clip(RoundedCornerShape(if (selected) 14.dp else 0.dp)),
         )
+        if (stack > 1) {
+            Row(Modifier.align(Alignment.TopStart).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Layers, "Foto simili", tint = Color.White, modifier = Modifier.size(20.dp))
+                Text("$stack", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 3.dp))
+            }
+        }
         if (p.video) {
             Row(Modifier.align(Alignment.TopEnd).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 val s = p.duration / 1000
@@ -269,6 +279,11 @@ fun PhotoGrid(
     actions: @Composable RowScope.() -> Unit = {},
     header: (@Composable () -> Unit)? = null,
     emptyContent: (@Composable () -> Unit)? = null,
+    /** Riga che scorre con la griglia, prima della prima data. */
+    top: (@Composable () -> Unit)? = null,
+    /** Pile di foto simili: copertina -> tutte le foto; [hidden] sono quelle sotto le copertine. */
+    stacks: kotlin.collections.Map<Long, List<Long>> = emptyMap(),
+    hidden: List<Photo> = emptyList(),
 ) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("vista", Context.MODE_PRIVATE) }
@@ -296,8 +311,11 @@ fun PhotoGrid(
     val onServer by Server.copied.collectAsState()
     val month = level == 2
     val days = remember(list, byDay, month) { sections(list, byDay, month) }
-    val position = remember(days) { positions(days) }
-    val chosen = list.filter { it.id in selected }
+    val first = if (top != null) 1 else 0
+    val position = remember(days, first) { positions(days, first) }
+    // Selezionare una copertina vuol dire selezionare tutta la pila
+    val whole = selected + selected.flatMap { stacks[it].orEmpty() }
+    val chosen = (list + hidden).filter { it.id in whole }
     val indexByKey = remember(list) { list.withIndex().associate { (i, p) -> "${p.video}${p.id}" to i } }
     val currentList by rememberUpdatedState(list)
     val currentIndex by rememberUpdatedState(indexByKey)
@@ -388,7 +406,7 @@ fun PhotoGrid(
                                         }
                                         val id = anchor?.let { currentIndex[it.key] }?.let { currentList[it].id }
                                         z *= LEVELS[next].toFloat() / LEVELS[level]
-                                        val target = id?.let { positions(sections(currentList, byDay, next == 2))[it] }
+                                        val target = id?.let { positions(sections(currentList, byDay, next == 2), first)[it] }
                                         changeLevel(next)
                                         if (target != null) grid.requestScrollToItem(target, -(anchor?.offset?.y ?: 0))
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -440,6 +458,7 @@ fun PhotoGrid(
                     transformOrigin = origin
                 },
             ) {
+                if (top != null) item(key = "top", span = { GridItemSpan(maxLineSpan) }) { top() }
                 days.forEach { (day, group) ->
                     if (day != null) item(key = "d$day", span = { GridItemSpan(maxLineSpan) }) {
                         val all = group.all { it.id in selected }
@@ -467,11 +486,14 @@ fun PhotoGrid(
                         Thumb(
                             p, p.id in selected,
                             onClick = {
-                                if (selected.isEmpty()) nav.push(Screen.Viewer(list.map { it.id }, list.indexOf(p)))
+                                val pile = stacks[p.id]
+                                if (selected.isEmpty() && pile != null) nav.push(Screen.Selection("${pile.size} foto simili", pile))
+                                else if (selected.isEmpty()) nav.push(Screen.Viewer(list.map { it.id }, list.indexOf(p)))
                                 else selected = if (p.id in selected) selected - p.id else selected + p.id
                             },
                             onLongClick = null,
                             onServer = Server.key(p) in onServer,
+                            stack = stacks[p.id]?.size ?: 0,
                         )
                     }
                 }
@@ -483,7 +505,7 @@ fun PhotoGrid(
     if (addToAlbum) AlbumPicker(
         onDismiss = { addToAlbum = false },
         onPick = { name ->
-            Albums.add(name, selected)
+            Albums.add(name, whole)
             addToAlbum = false
             selected = emptySet()
         },
@@ -516,8 +538,19 @@ fun TimelineScreen(nav: Nav) {
     val all = HomeFolders.all
     val extra = HomeFolders.extra
     val photos = remember(library, all, extra) { library?.filter { HomeFolders.shows(it) } }
+    val on = Stacks.enabled
+    val stacks by produceState(emptyMap<Long, List<Long>>(), photos, on) {
+        value = if (on) photos?.let { Stacks.find(it) }.orEmpty() else emptyMap()
+    }
+    val under = remember(stacks) { stacks.flatMap { (cover, ids) -> ids - cover }.toHashSet() }
+    val visible = remember(photos, under) { photos?.filter { it.id !in under } }
+    val hidden = remember(photos, under) { photos.orEmpty().filter { it.id in under } }
+    val memories = remember(photos) { memories(photos.orEmpty()) }
     PhotoGrid(
-        nav, "MLFoto", photos,
+        nav, "MLFoto", visible,
+        stacks = stacks,
+        hidden = hidden,
+        top = if (memories.isEmpty()) null else ({ Memories(nav, memories) }),
         actions = {
             BackupStatusButton(nav)
             IconButton({ nav.push(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Impostazioni", Modifier.size(32.dp)) }
@@ -539,9 +572,31 @@ private fun BoxScope.FastScroller(grid: LazyGridState, list: List<Photo>) {
         val handle = with(LocalDensity.current) { 56.dp.toPx() }
         val space = (constraints.maxHeight - handle).coerceAtLeast(1f)
         val first = grid.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item -> list.firstOrNull { "${it.video}${it.id}" == item.key } }
+        // Dove comincia ogni anno (o ogni mese, se le foto sono di un anno solo)
+        val marks = remember(list) {
+            val days = list.map { dayOf(it.date) }
+            val years = days.distinctBy { it.year }.size > 1
+            val format = DateTimeFormatter.ofPattern(if (years) "yyyy" else "MMM", Locale.ITALY)
+            days.withIndex().distinctBy { if (years) it.value.year else it.value.monthValue }
+                .map { format.format(it.value) to it.index / list.size.toFloat() }
+        }
+        if (dragging) {
+            val gap = with(LocalDensity.current) { 30.dp.toPx() }
+            var last = -gap
+            marks.forEach { (label, at) ->
+                val y = at * space
+                if (y - last >= gap) {
+                    last = y
+                    Surface(
+                        Modifier.align(Alignment.TopEnd).padding(end = 40.dp).offset { IntOffset(0, y.roundToInt()) },
+                        shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp,
+                    ) { Text(label, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+        }
         Row(Modifier.align(Alignment.TopEnd).offset { IntOffset(0, (shown * space).roundToInt()) }, verticalAlignment = Alignment.CenterVertically) {
             if (dragging && first != null) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                Surface(modifier = Modifier.padding(end = 48.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                     Text(
                         DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ITALY).format(dayOf(first.date)),
                         Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -609,5 +664,41 @@ fun SyncingCloud(size: Dp, color: Color = MaterialTheme.colorScheme.primary) {
             drawArc(color, angle, 270f, false, Offset(line / 2, line / 2), androidx.compose.ui.geometry.Size(this.size.width - line, this.size.height - line), style = Stroke(line, cap = StrokeCap.Round))
         }
         Icon(Icons.Outlined.CloudUpload, "Sincronizzazione in corso", Modifier.size(size * 0.6f).offset(y = up.dp), tint = color)
+    }
+}
+
+/** Le foto degli stessi giorni, un mese o alcuni anni fa. */
+private fun memories(photos: List<Photo>): List<Pair<String, List<Photo>>> {
+    if (photos.isEmpty()) return emptyList()
+    val today = LocalDate.now()
+    val byDay = photos.groupBy { dayOf(it.date) }
+    fun around(d: LocalDate) = (-3L..3L).flatMap { byDay[d.plusDays(it)].orEmpty() }
+    val out = ArrayList<Pair<String, List<Photo>>>()
+    around(today.minusMonths(1)).takeIf { it.isNotEmpty() }?.let { out.add("Un mese fa" to it) }
+    val oldest = dayOf(photos.minOf { it.date }).year
+    for (years in 1..(today.year - oldest)) {
+        val list = around(today.minusYears(years.toLong()))
+        if (list.isNotEmpty()) out.add((if (years == 1) "Un anno fa" else "$years anni fa") to list)
+    }
+    return out
+}
+
+@Composable
+private fun Memories(nav: Nav, memories: List<Pair<String, List<Photo>>>) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        memories.forEach { (title, list) ->
+            Box(
+                Modifier.size(width = 130.dp, height = 180.dp).clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable { nav.push(Screen.Selection(title, list.map { it.id })) },
+            ) {
+                AsyncImage(list[list.size / 2].uri, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xB0000000))))
+                Text(title, Modifier.align(Alignment.BottomStart).padding(12.dp), color = Color.White, style = MaterialTheme.typography.titleSmall)
+            }
+        }
     }
 }

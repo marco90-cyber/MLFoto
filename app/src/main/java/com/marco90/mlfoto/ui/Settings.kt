@@ -1,5 +1,8 @@
 package com.marco90.mlfoto.ui
 
+import com.marco.mltheme.MLSwitchRow
+import com.marco90.mlfoto.data.Stacks
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -80,6 +83,13 @@ fun SettingsScreen(nav: Nav) {
                     )
                 }
             }
+        }
+        MLGroup("Galleria") {
+            MLSwitchRow(
+                "Raggruppa foto simili",
+                "Raffiche e scatti quasi uguali diventano una pila",
+                Stacks.enabled, icon = Icons.Outlined.Layers,
+            ) { Stacks.enabled = it }
         }
         MLGroup("Server") {
             DeleteOnServerRow()

@@ -26,3 +26,6 @@ Senza, l'APK è firmato con una chiave di debug che cambia a ogni build.
 ## Grafica
 
 Stile Google Foto: barra in basso flottante, stato del backup in alto, luogo sotto le date, foto aperta con dettagli dello scatto, Cerca con luoghi e categorie.
+
+- Pile di foto simili, ricordi in alto nella galleria, anni e mesi sulla maniglia di scorrimento
+- Coda dei caricamenti del backup con "Riprova"

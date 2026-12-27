@@ -22,6 +22,7 @@ class MLApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Library.init(this)
+        com.marco90.mlfoto.data.Stacks.init(this)
         HomeFolders.init(this)
         Places.init(this)
         Albums.init(this)

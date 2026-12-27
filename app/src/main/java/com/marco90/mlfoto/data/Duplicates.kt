@@ -80,7 +80,7 @@ object Duplicates {
     }
 
     /** "Impronta" dell'aspetto: 64 confronti di luminosità tra punti vicini (dHash). */
-    private fun look(ctx: Context, p: Photo): Long? = try {
+    internal fun look(ctx: Context, p: Photo): Long? = try {
         val thumb = ctx.contentResolver.loadThumbnail(p.uri, Size(96, 96), null)
         val soft = if (thumb.config == Bitmap.Config.HARDWARE) thumb.copy(Bitmap.Config.ARGB_8888, false) else thumb
         val small = Bitmap.createScaledBitmap(soft, 9, 8, true)

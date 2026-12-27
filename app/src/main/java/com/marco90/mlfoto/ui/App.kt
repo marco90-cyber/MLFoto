@@ -74,6 +74,7 @@ sealed interface Screen {
     data object DeviceFolders : Screen
     data object PickHome : Screen
     data object PickBackup : Screen
+    data object Queue : Screen
     data object PickServer : Screen
     data object Map : Screen
     data class Selection(val title: String, val ids: List<Long>) : Screen
@@ -166,6 +167,7 @@ private fun Page(nav: Nav, current: Screen) {
             Screen.DeviceFolders -> DeviceFoldersScreen(nav)
             Screen.PickHome -> HomeFoldersScreen(nav)
             Screen.PickBackup -> BackupFoldersScreen(nav)
+            Screen.Queue -> QueueScreen(nav)
             Screen.PickServer -> ServerPickScreen(nav)
             Screen.Map -> MapScreen(nav)
             is Screen.Selection -> SelectionScreen(nav, current.title, current.ids)

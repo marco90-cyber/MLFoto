@@ -1,5 +1,6 @@
 package com.marco90.mlfoto.ui
 
+import com.marco90.mlfoto.backup.Upload
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
@@ -199,6 +200,17 @@ fun BackupScreen(nav: Nav) {
                 }
             }
             DeleteOnServerRow()
+        }
+
+        val queue by Backup.queue.collectAsState()
+        MLGroup {
+            val failed = queue.count { it.state == Upload.FAILED }
+            MLNavRow(
+                "Coda dei caricamenti",
+                if (queue.isEmpty()) "File in attesa, caricati e falliti"
+                else "${queue.count { it.state == Upload.DONE }} di ${queue.size} caricati" + if (failed > 0) ", $failed falliti" else "",
+                icon = Icons.Outlined.CloudUpload,
+            ) { nav.push(Screen.Queue) }
         }
 
         MLGroup("Cosa salvare") {

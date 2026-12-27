@@ -56,6 +56,16 @@ data class BackupConfig(
     val lastResult: String = "",
 )
 
+object Upload {
+    const val WAITING = 0
+    const val DONE = 1
+    const val FAILED = 2
+    const val WIFI = 3
+}
+
+/** Un file della coda dell'ultimo backup. */
+data class QueueItem(val name: String, val size: Long, val state: Int = Upload.WAITING, val error: String = "")
+
 data class Progress(val name: String, val files: Int, val totalFiles: Int, val bytes: Long, val totalBytes: Long) {
     val percent get() = if (totalBytes > 0) (bytes * 100 / totalBytes).toInt().coerceIn(0, 100) else 0
 }
@@ -77,6 +87,16 @@ object Backup {
     /** null quando non si sta copiando nulla. */
     private val _progress = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = _progress
+
+    /** I file dell'ultimo giro (si svuota chiudendo l'app). */
+    private val _queue = MutableStateFlow(emptyList<QueueItem>())
+    val queue: StateFlow<List<QueueItem>> = _queue
+
+    private fun mark(i: Int, state: Int, error: String = "") {
+        val list = _queue.value.toMutableList()
+        if (i in list.indices) list[i] = list[i].copy(state = state, error = error)
+        _queue.value = list
+    }
 
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
@@ -245,11 +265,15 @@ object Backup {
                 }
                 _checking.value = false
             }
+            _queue.value = emptyList()
+            var later = emptyList<Photo>()
             if (!unmetered(app)) {
+                later = todo.filter { !allowedOnMobile(config, it) }
                 val now = todo.filter { allowedOnMobile(config, it) }
                 waiting = todo.size - now.size
                 todo = now
             }
+            _queue.value = todo.map { QueueItem(it.name, it.size) } + later.map { QueueItem(it.name, it.size, Upload.WIFI) }
             if (todo.isEmpty()) {
                 result = when {
                     waiting > 0 -> "$waiting file aspettano il Wi-Fi" + if (present > 0) ", $present già sul server" else ""
@@ -273,6 +297,7 @@ object Backup {
                 if (!unmetered(app) && !allowedOnMobile(config, p)) {
                     waiting++
                     skipped++
+                    mark(i, Upload.WIFI)
                     continue
                 }
                 val before = sent
@@ -281,6 +306,7 @@ object Backup {
                     out.copy(p) { at -> _progress.value = Progress(p.name, i, todo.size, before + at, total) }
                     journal.appendText(key(p) + "\n")
                     Server.markCopied(Server.key(p))
+                    mark(i, Upload.DONE)
                     copied++
                     bytes += p.size
                     sent = before + p.size
@@ -290,6 +316,7 @@ object Backup {
                 } catch (e: IOException) {
                     Log.w("MLFoto", "Backup di ${p.name}: ${e.message}")
                     lastError = e.message ?: e.javaClass.simpleName
+                    mark(i, Upload.FAILED, lastError)
                     // Tre errori di fila: il server non c'è, si riprova più tardi
                     if (++failed >= 3) throw e
                     out.reset()
