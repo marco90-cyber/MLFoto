@@ -91,15 +91,6 @@ fun Context.canRead() = if (Build.VERSION.SDK_INT >= 33) {
         (Build.VERSION.SDK_INT >= 34 && has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
 } else has(Manifest.permission.READ_EXTERNAL_STORAGE)
 
-private fun permissions(): Array<String> = buildList {
-    if (Build.VERSION.SDK_INT >= 33) {
-        add(Manifest.permission.READ_MEDIA_IMAGES)
-        add(Manifest.permission.READ_MEDIA_VIDEO)
-        if (Build.VERSION.SDK_INT >= 34) add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-    } else add(Manifest.permission.READ_EXTERNAL_STORAGE)
-    add(Manifest.permission.ACCESS_MEDIA_LOCATION)
-}.toTypedArray()
-
 @Composable
 fun AppRoot() {
     MLTheme {
@@ -113,8 +104,12 @@ fun AppRoot() {
                 onDispose { owner.lifecycle.removeObserver(obs) }
             }
             val granted = remember(resumed) { ctx.canRead() }
-            if (!granted) {
-                PermissionScreen { resumed++ }
+            var welcomed by remember { mutableStateOf(ctx.welcomeDone()) }
+            if (!granted || !welcomed) {
+                WelcomeScreen(resumed, onChange = { resumed++ }) {
+                    ctx.setWelcomeDone()
+                    welcomed = true
+                }
             } else {
                 LaunchedEffect(resumed) {
                     Library.reload()
@@ -198,34 +193,5 @@ private fun Home(nav: Nav) {
                 else -> SearchScreen(nav)
             }
         }
-    }
-}
-
-@Composable
-private fun PermissionScreen(onResult: () -> Unit) {
-    val ctx = LocalContext.current
-    var asked by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        asked = true
-        onResult()
-    }
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(Icons.Outlined.PhotoLibrary, null, tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(16.dp))
-        Text("Benvenuto in MLFoto", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Per mostrare foto e video serve il permesso di accedervi. La posizione salvata nelle foto serve per cercarle per luogo.",
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = { ask.launch(permissions()) }) { Text("Consenti l'accesso") }
-        if (asked) TextButton(onClick = {
-            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)))
-        }) { Text("Apri le impostazioni dell'app") }
     }
 }
