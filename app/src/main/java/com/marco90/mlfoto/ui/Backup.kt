@@ -1,5 +1,6 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import android.Manifest
@@ -126,10 +127,10 @@ fun BackupScreen(nav: Nav) {
             Column(Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
-                        Icon(
+                        if (running) Box(Modifier.padding(8.dp)) { SyncingCloud(36.dp) }
+                        else Icon(
                             when {
                                 !server.ready -> Icons.Outlined.CloudOff
-                                running -> Icons.Outlined.CloudUpload
                                 done -> Icons.Outlined.CloudDone
                                 else -> Icons.Outlined.CloudQueue
                             },

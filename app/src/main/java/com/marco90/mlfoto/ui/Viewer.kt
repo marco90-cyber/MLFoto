@@ -290,6 +290,7 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
                 if (motion != null) Button({ playing = true }) { Text("Foto in movimento") }
             }
         }
+        DarkStatusBar()
         if (still && (bars || info.value > 0f)) {
             val places by Places.places.collectAsState()
             val at = remember(current.id) { Instant.ofEpochMilli(current.date).atZone(ZoneId.systemDefault()) }
@@ -298,16 +299,16 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
                     .statusBarsPadding().padding(bottom = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton({ close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Color.White) }
+                IconButton({ close() }, Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", Modifier.size(32.dp), tint = Color.White) }
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(at.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ITALY)), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    Text(at.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ITALY)), color = Color.White, style = MaterialTheme.typography.titleLarge)
                     Text(
                         listOfNotNull(at.format(DateTimeFormatter.ofPattern("HH:mm")), places[current.id]?.city?.ifBlank { null }).joinToString(" · "),
-                        color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyLarge,
                     )
                 }
-                IconButton({ addToAlbum = true }) { Icon(Icons.Outlined.PlaylistAdd, "Aggiungi a un album", tint = Color.White) }
-                IconButton({ showInfo(!infoShown) }) { Icon(Icons.Outlined.Info, "Informazioni", tint = Color.White) }
+                IconButton({ addToAlbum = true }, Modifier.size(56.dp)) { Icon(Icons.Outlined.PlaylistAdd, "Aggiungi a un album", Modifier.size(32.dp), tint = Color.White) }
+                IconButton({ showInfo(!infoShown) }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Info, "Informazioni", Modifier.size(32.dp), tint = Color.White) }
             }
         }
         if (plain) {
@@ -637,7 +638,7 @@ private fun MotionPlayer(file: File, onEnd: () -> Unit) {
 @Composable
 private fun Action(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(Modifier.clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = Color.White)
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+        Icon(icon, null, Modifier.size(28.dp), tint = Color.White)
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
     }
 }

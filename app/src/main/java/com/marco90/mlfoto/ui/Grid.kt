@@ -1,5 +1,14 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudDone
@@ -321,11 +330,11 @@ fun PhotoGrid(
             )
         } else {
             TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.SemiBold) },
+                title = { Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold) },
                 navigationIcon = { if (back) IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
                 actions = {
                     actions()
-                    IconButton({ changeLevel((level + 1) % 3) }) { Icon(Icons.Outlined.GridView, "Cambia griglia") }
+                    IconButton({ changeLevel((level + 1) % 3) }, Modifier.size(56.dp)) { Icon(Icons.Outlined.GridView, "Cambia griglia", Modifier.size(32.dp)) }
                 },
             )
         }
@@ -511,7 +520,7 @@ fun TimelineScreen(nav: Nav) {
         nav, "MLFoto", photos,
         actions = {
             BackupStatusButton(nav)
-            IconButton({ nav.push(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Impostazioni") }
+            IconButton({ nav.push(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Impostazioni", Modifier.size(32.dp)) }
         },
     )
 }
@@ -574,16 +583,31 @@ private fun BackupStatusButton(nav: Nav) {
     val pending by produceState<Int?>(null, photos, copied, config, running) {
         value = photos?.let { list -> withContext(Dispatchers.IO) { Backup.pending(list, copied) } }
     }
-    IconButton({ nav.push(Screen.Cloud) }) {
-        Icon(
+    IconButton({ nav.push(Screen.Cloud) }, Modifier.size(56.dp)) {
+        if (running) SyncingCloud(36.dp)
+        else Icon(
             when {
                 !server.ready -> Icons.Outlined.CloudOff
-                running -> Icons.Outlined.CloudSync
                 pending == 0 -> Icons.Outlined.CloudDone
                 else -> Icons.Outlined.CloudUpload
             },
-            "Spazio e backup",
-            tint = if (server.ready && !running && pending == 0) Color(0xFF34C759) else MaterialTheme.colorScheme.onSurfaceVariant,
+            "Spazio e backup", Modifier.size(32.dp),
+            tint = if (server.ready && pending == 0) Color(0xFF34C759) else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Nuvola con un anello che gira e la freccia che sale: si sta sincronizzando. */
+@Composable
+fun SyncingCloud(size: Dp, color: Color = MaterialTheme.colorScheme.primary) {
+    val move = rememberInfiniteTransition(label = "sync")
+    val angle by move.animateFloat(0f, 360f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "anello")
+    val up by move.animateFloat(2f, -2f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "freccia")
+    Box(Modifier.size(size), Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val line = 2.5.dp.toPx()
+            drawArc(color, angle, 270f, false, Offset(line / 2, line / 2), androidx.compose.ui.geometry.Size(this.size.width - line, this.size.height - line), style = Stroke(line, cap = StrokeCap.Round))
+        }
+        Icon(Icons.Outlined.CloudUpload, "Sincronizzazione in corso", Modifier.size(size * 0.6f).offset(y = up.dp), tint = color)
     }
 }

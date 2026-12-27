@@ -1,5 +1,30 @@
 package com.marco90.mlfoto.ui
 
+import android.app.Activity
+import android.provider.MediaStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.RotateLeft
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import coil.imageLoader
+import kotlin.math.hypot
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -31,14 +56,12 @@ import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.PhotoFilter
-import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -90,11 +113,13 @@ private val tools = listOf(
     "Regola" to Icons.Outlined.Tune,
     "Filtri" to Icons.Outlined.PhotoFilter,
     "Disegna" to Icons.Outlined.Draw,
-    "Misura" to Icons.Outlined.PhotoSizeSelectLarge,
 )
 private val colors = listOf(Color.White, Color.Black, Color.Red, Color(0xFFFFC83D), Color(0xFF34C759), Color(0xFF2B7BFF), Color(0xFFB04DFF))
 
-/** Ritaglio, regolazioni, filtri, disegno e misura. Salva sempre una copia. */
+private val ratios = listOf("Libero" to null, "Originale" to 0f, "1:1" to 1f, "4:3" to 4f / 3, "3:4" to 3f / 4, "16:9" to 16f / 9, "9:16" to 9f / 16)
+private val adjustments = listOf("Luminosità", "Contrasto", "Colore", "Calore", "Tinta", "Sbiadito", "Vignetta")
+
+/** Ritaglio, regolazioni, filtri e disegno. Si salva una copia oppure sopra l'originale. */
 @Composable
 fun EditorScreen(nav: Nav, id: Long) {
     val ctx = LocalContext.current
@@ -107,6 +132,39 @@ fun EditorScreen(nav: Nav, id: Long) {
     var color by remember { mutableStateOf(Color.Red) }
     var width by remember { mutableFloatStateOf(0.012f) }
     var saving by remember { mutableStateOf(false) }
+    var ratio by remember { mutableStateOf<Float?>(null) }
+    var adjust by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    DarkStatusBar()
+
+    fun store(overwrite: Boolean) {
+        saving = true
+        scope.launch {
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    if (overwrite) Editing.overwrite(ctx.applicationContext, photo!!, edit)
+                    else Editing.save(ctx.applicationContext, photo!!, edit)
+                    null
+                } catch (e: Throwable) {
+                    e.message ?: e.javaClass.simpleName
+                }
+            }
+            saving = false
+            val ok = if (overwrite) "Foto salvata" else "Copia salvata in DCIM/MLFoto"
+            Toast.makeText(ctx, error?.let { "Non salvata: $it" } ?: ok, Toast.LENGTH_LONG).show()
+            if (error == null) {
+                // Le anteprime in memoria mostrerebbero ancora la foto di prima
+                ctx.imageLoader.memoryCache?.clear()
+                Library.reload()
+                nav.pop()
+            }
+        }
+    }
+    // Android chiede conferma prima di lasciar modificare un file scattato da un'altra app
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) store(true)
+    }
 
     LaunchedEffect(photo) {
         if (photo == null) {
@@ -120,36 +178,49 @@ fun EditorScreen(nav: Nav, id: Long) {
             nav.pop()
         }
     }
-    val shown = remember(base, edit.degrees, edit.flip) { base?.let { Editing.transform(it, edit.degrees, edit.flip) } }
+    val shown = remember(base, edit.degrees, edit.flip, edit.flipV) { base?.let { Editing.transform(it, edit.degrees, edit.flip, edit.flipV) } }
+
+    // Con una sola specchiatura attiva il verso di rotazione si inverte
+    fun turn(degrees: Int) {
+        val d = if (edit.flip != edit.flipV) 360 - degrees else degrees
+        ratio = null
+        edit = edit.copy(degrees = (edit.degrees + d) % 360, crop = Crop(), lines = emptyList())
+    }
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ nav.pop() }) { Icon(Icons.Filled.Close, "Annulla", tint = Color.White) }
+            IconButton({ nav.pop() }, Modifier.size(56.dp)) { Icon(Icons.Filled.Close, "Annulla", Modifier.size(32.dp), tint = Color.White) }
             Box(Modifier.weight(1f))
-            IconButton({ edit = Edit() }, enabled = edit != Edit()) { Icon(Icons.Outlined.RestartAlt, "Ripristina", tint = Color.White) }
-            Button(
-                enabled = edit != Edit() && !saving && photo != null && shown != null,
-                onClick = {
-                    saving = true
-                    scope.launch {
-                        val error = withContext(Dispatchers.IO) {
-                            try {
-                                Editing.save(ctx.applicationContext, photo!!, edit)
-                                null
-                            } catch (e: Throwable) {
-                                e.message ?: e.javaClass.simpleName
-                            }
-                        }
-                        saving = false
-                        Toast.makeText(ctx, error?.let { "Non salvata: $it" } ?: "Copia salvata in DCIM/MLFoto", Toast.LENGTH_LONG).show()
-                        if (error == null) {
-                            Library.reload()
-                            nav.pop()
-                        }
+            IconButton({ edit = Edit(); ratio = null }, Modifier.size(56.dp), enabled = edit != Edit()) {
+                Icon(Icons.Outlined.RestartAlt, "Ripristina", Modifier.size(32.dp), tint = Color.White)
+            }
+            Box {
+                Button(
+                    enabled = edit != Edit() && !saving && photo != null && shown != null,
+                    onClick = { menu = true },
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
+                    colors = ButtonDefaults.buttonColors(disabledContainerColor = Color(0xFF333333), disabledContentColor = Color(0xFF999999)),
+                ) { Text("Salva", style = MaterialTheme.typography.titleMedium) }
+                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Salva una copia") }, onClick = { menu = false; store(false) })
+                    if (photo != null && Editing.canOverwrite(photo)) {
+                        DropdownMenuItem(text = { Text("Sovrascrivi l'originale") }, onClick = { menu = false; confirm = true })
                     }
-                },
-            ) { Text("Salva copia") }
+                }
+            }
         }
+        if (confirm && photo != null) AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Sovrascrivere l'originale?") },
+            text = { Text("La foto di prima non si potrà recuperare. Gli effetti HDR e \"foto in movimento\" si perdono.") },
+            confirmButton = {
+                TextButton({
+                    confirm = false
+                    permission.launch(IntentSenderRequest.Builder(MediaStore.createWriteRequest(ctx.contentResolver, listOf(photo.uri)).intentSender).build())
+                }) { Text("Sovrascrivi") }
+            },
+            dismissButton = { TextButton({ confirm = false }) { Text("Annulla") } },
+        )
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
             val bitmap = shown
             if (bitmap == null || saving) {
@@ -165,7 +236,7 @@ fun EditorScreen(nav: Nav, id: Long) {
                 // 0..3 = angoli (in alto a sinistra, in senso orario), 4 = sposta tutto
                 var handle by remember { mutableIntStateOf(4) }
                 val gestures = when (tool) {
-                    0 -> Modifier.pointerInput(area) {
+                    0 -> Modifier.pointerInput(area, ratio) {
                         detectDragGestures(
                             onDragStart = { at ->
                                 val corners = corners(area, edit.crop)
@@ -174,7 +245,9 @@ fun EditorScreen(nav: Nav, id: Long) {
                             },
                             onDrag = { change, drag ->
                                 change.consume()
-                                edit = edit.copy(crop = move(edit.crop, handle, drag.x / area.width, drag.y / area.height))
+                                val moved = move(edit.crop, handle, drag.x / area.width, drag.y / area.height)
+                                val r = ratio?.let { if (it == 0f) 1f else it / (area.width / area.height) }
+                                edit = edit.copy(crop = if (r == null || handle == 4) moved else lock(moved, handle, r))
                             },
                         )
                     }
@@ -204,6 +277,19 @@ fun EditorScreen(nav: Nav, id: Long) {
                         dstSize = IntSize(area.width.roundToInt(), area.height.roundToInt()),
                         colorFilter = ColorFilter.colorMatrix(ColorMatrix(Editing.matrix(edit))),
                     )
+                    if (edit.vignette > 0f) {
+                        val c = edit.crop
+                        val at = Offset(area.left + c.left * area.width, area.top + c.top * area.height)
+                        val cut = Size((c.right - c.left) * area.width, (c.bottom - c.top) * area.height)
+                        drawRect(
+                            Brush.radialGradient(
+                                0f to Color.Transparent, 0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = edit.vignette * 220 / 255),
+                                center = Offset(at.x + cut.width / 2, at.y + cut.height / 2),
+                                radius = hypot(cut.width / 2, cut.height / 2),
+                            ),
+                            at, cut,
+                        )
+                    }
                     val short = minOf(area.width, area.height)
                     edit.lines.forEach { line ->
                         val path = Path()
@@ -232,26 +318,92 @@ fun EditorScreen(nav: Nav, id: Long) {
         }
 
         // Comandi dello strumento scelto
-        Column(Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 16.dp), verticalArrangement = Arrangement.Center) {
+        Column(Modifier.fillMaxWidth().height(170.dp).padding(horizontal = 16.dp), verticalArrangement = Arrangement.Center) {
             when (tool) {
-                0 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton({ edit = edit.copy(degrees = (edit.degrees + 90) % 360, crop = Crop(), lines = emptyList()) }) {
-                        Icon(Icons.Outlined.RotateRight, null)
-                        Text(" Ruota")
+                0 -> {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ratios.forEach { (name, value) ->
+                            Choice(name, ratio == value) {
+                                ratio = value
+                                val b = shown
+                                if (value != null && b != null) {
+                                    val r = if (value == 0f) 1f else value / (b.width.toFloat() / b.height)
+                                    val w = minOf(1f, r)
+                                    val h = minOf(1f, 1f / r)
+                                    edit = edit.copy(crop = Crop((1 - w) / 2, (1 - h) / 2, (1 + w) / 2, (1 + h) / 2))
+                                }
+                            }
+                        }
                     }
-                    TextButton({ edit = edit.copy(flip = !edit.flip, crop = Crop(), lines = emptyList()) }) {
-                        Icon(Icons.Outlined.Flip, null)
-                        Text(" Specchia")
+                    Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        Tool(Icons.Outlined.RotateLeft, "A sinistra") { turn(270) }
+                        Tool(Icons.Outlined.RotateRight, "A destra") { turn(90) }
+                        Tool(Icons.Outlined.Flip, "Specchia") {
+                            ratio = null
+                            edit = edit.copy(flip = !edit.flip, crop = Crop(), lines = emptyList())
+                        }
+                        Tool(Icons.Outlined.SwapVert, "Capovolgi") {
+                            ratio = null
+                            edit = edit.copy(flipV = !edit.flipV, crop = Crop(), lines = emptyList())
+                        }
                     }
                 }
                 1 -> {
-                    Adjust("Luminosità", edit.brightness) { edit = edit.copy(brightness = it) }
-                    Adjust("Contrasto", edit.contrast) { edit = edit.copy(contrast = it) }
-                    Adjust("Colore", edit.saturation) { edit = edit.copy(saturation = it) }
+                    val value = when (adjust) {
+                        0 -> edit.brightness
+                        1 -> edit.contrast
+                        2 -> edit.saturation
+                        3 -> edit.warmth
+                        4 -> edit.tint
+                        5 -> edit.fade
+                        else -> edit.vignette
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Slider(
+                            value,
+                            { v ->
+                                edit = when (adjust) {
+                                    0 -> edit.copy(brightness = v)
+                                    1 -> edit.copy(contrast = v)
+                                    2 -> edit.copy(saturation = v)
+                                    3 -> edit.copy(warmth = v)
+                                    4 -> edit.copy(tint = v)
+                                    5 -> edit.copy(fade = v)
+                                    else -> edit.copy(vignette = v)
+                                }
+                            },
+                            valueRange = if (adjust >= 5) 0f..1f else -1f..1f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${(value * 100).roundToInt()}", color = Color.White, modifier = Modifier.width(44.dp).padding(start = 8.dp))
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        adjustments.forEachIndexed { i, name -> Choice(name, adjust == i) { adjust = i } }
+                    }
                 }
-                2 -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Editing.filters.forEachIndexed { i, name ->
-                        FilterChip(selected = edit.filter == i, onClick = { edit = edit.copy(filter = i) }, label = { Text(name) })
+                2 -> {
+                    val small = remember(shown) {
+                        shown?.let {
+                            val k = 160f / maxOf(it.width, it.height)
+                            Bitmap.createScaledBitmap(it, (it.width * k).roundToInt().coerceAtLeast(1), (it.height * k).roundToInt().coerceAtLeast(1), true).asImageBitmap()
+                        }
+                    }
+                    if (edit.filter != 0) Slider(edit.strength, { edit = edit.copy(strength = it) }, valueRange = 0f..1f)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(Editing.filters) { i, name ->
+                            Column(
+                                Modifier.clickable { edit = edit.copy(filter = i, strength = 1f) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                if (small != null) Image(
+                                    small, name, contentScale = ContentScale.Crop,
+                                    colorFilter = ColorFilter.colorMatrix(ColorMatrix(Editing.matrix(Edit(filter = i)))),
+                                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))
+                                        .border(if (edit.filter == i) 3.dp else 0.dp, if (edit.filter == i) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp)),
+                                )
+                                Text(name, color = if (edit.filter == i) MaterialTheme.colorScheme.primary else Color.White, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 }
                 3 -> {
@@ -271,22 +423,14 @@ fun EditorScreen(nav: Nav, id: Long) {
                         }
                     }
                 }
-                else -> {
-                    Text("Lato della copia rispetto all'originale", color = Color.White)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(100, 75, 50, 25).forEach {
-                            FilterChip(selected = edit.scale == it, onClick = { edit = edit.copy(scale = it) }, label = { Text("$it%") })
-                        }
-                    }
-                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             tools.forEachIndexed { i, (name, icon) ->
                 val tint = if (tool == i) MaterialTheme.colorScheme.primary else Color.White
                 Column(Modifier.clickable { tool = i }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(icon, null, tint = tint)
-                    Text(name, color = tint, style = MaterialTheme.typography.labelSmall)
+                    Icon(icon, null, Modifier.size(28.dp), tint = tint)
+                    Text(name, color = tint, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -294,12 +438,51 @@ fun EditorScreen(nav: Nav, id: Long) {
 }
 
 @Composable
-private fun Adjust(label: String, value: Float, onChange: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(84.dp))
-        Slider(value, onChange, valueRange = -1f..1f, modifier = Modifier.weight(1f))
-        Text("${(value * 100).roundToInt()}", color = Color.White, modifier = Modifier.width(40.dp).padding(start = 8.dp))
+private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color(0xFF222222),
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+    ) {
+        Text(label, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
     }
+}
+
+@Composable
+private fun Tool(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(Modifier.clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(28.dp), tint = Color.White)
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** Sugli sfondi scuri ora, batteria e notifiche vanno in bianco. */
+@Composable
+fun DarkStatusBar() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        val before = bars?.isAppearanceLightStatusBars
+        bars?.isAppearanceLightStatusBars = false
+        onDispose { if (before != null) bars.isAppearanceLightStatusBars = before }
+    }
+}
+
+/** Riporta il ritaglio alle proporzioni scelte, tenendo fermo l'angolo opposto. [r] = larghezza/altezza in frazioni. */
+private fun lock(c: Crop, handle: Int, r: Float): Crop {
+    val left = handle == 0 || handle == 3
+    val top = handle == 0 || handle == 1
+    val maxW = if (left) c.right else 1f - c.left
+    val maxH = if (top) c.bottom else 1f - c.top
+    val w = minOf(c.right - c.left, maxW, maxH * r)
+    val h = w / r
+    return Crop(
+        if (left) c.right - w else c.left,
+        if (top) c.bottom - h else c.top,
+        if (left) c.right else c.left + w,
+        if (top) c.bottom else c.top + h,
+    )
 }
 
 private fun corners(area: Rect, c: Crop): List<Offset> {
