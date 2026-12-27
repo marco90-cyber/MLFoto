@@ -190,7 +190,7 @@ object Alerts {
     const val EACH = "each"
     const val PROBLEMS = "problems"
     const val OFF = "off"
-    private const val DONE = "backup"
+    private const val DONE = "backup_done"
     private const val PROBLEM = "backup_problem"
     private const val DAILY_ID = 45
     private const val PROBLEM_ID = 46
@@ -223,11 +223,11 @@ object Alerts {
         else if (mode != OFF && now - since >= DAY) show(ctx, PROBLEM, PROBLEM_ID, "Il backup delle foto non riesce da un giorno", error)
     }
 
-    private fun files(n: Int) = if (n == 1) "1 file salvato" else "$n file salvati"
+    private fun files(n: Int) = if (n == 1) "1 file sincronizzato" else "$n file sincronizzati"
 
     private fun show(ctx: Context, channel: String, id: Int, title: String, text: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(DONE, "Backup riuscito", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(DONE, "Backup riuscito", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(PROBLEM, "Problemi del backup", NotificationManager.IMPORTANCE_DEFAULT))
         nm.notify(
             id,

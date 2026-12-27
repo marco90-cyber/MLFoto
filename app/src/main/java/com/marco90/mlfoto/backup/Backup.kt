@@ -51,7 +51,7 @@ data class BackupConfig(
     /** Cartelle della fotocamera a cui è stata tolta la spunta. */
     val excluded: Set<String> = emptySet(),
     val mobile: String = Mobile.PHOTOS,
-    val alerts: String = Alerts.DAILY,
+    val alerts: String = Alerts.EACH,
     val lastRun: Long = 0,
     val lastResult: String = "",
 )
@@ -93,12 +93,18 @@ object Backup {
             ?: "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}")
             .replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().ifEmpty { "Telefono" }
         val p = prefs
+        // Ora l'avviso arriva a ogni backup, anche per chi aveva quello unico giornaliero
+        if (!p.getBoolean("alerts_each", false)) {
+            val edit = p.edit().putBoolean("alerts_each", true)
+            if (p.getString("alerts", null) == Alerts.DAILY) edit.putString("alerts", Alerts.EACH)
+            edit.apply()
+        }
         _config.value = BackupConfig(
             p.getBoolean("auto", false), p.getString("folder", null) ?: "Backup/$name",
             p.getBoolean("photos", true), p.getBoolean("videos", true),
             p.getStringSet("albums", null)?.toSet().orEmpty(),
             p.getStringSet("excluded", null)?.toSet().orEmpty(),
-            p.getString("mobile", null) ?: Mobile.PHOTOS, p.getString("alerts", null) ?: Alerts.DAILY,
+            p.getString("mobile", null) ?: Mobile.PHOTOS, p.getString("alerts", null) ?: Alerts.EACH,
             p.getLong("lastRun", 0), p.getString("lastResult", "") ?: "",
         )
     }
@@ -298,11 +304,10 @@ object Backup {
         save(result)
         val failure = problem
         if (failure == null) Alerts.ok(app)
-        if (!manual) {
-            val alerts = _config.value.alerts
-            if (copied > 0) Alerts.copied(app, alerts, copied)
-            if (failure != null) Alerts.failed(app, alerts, failure)
-        }
+        val alerts = _config.value.alerts
+        // Anche per una sola foto, e anche quando il backup lo avvii tu
+        if (copied > 0) Alerts.copied(app, alerts, copied)
+        if (!manual && failure != null) Alerts.failed(app, alerts, failure)
     }
 
     private fun save(result: String) = update { it.copy(lastRun = System.currentTimeMillis(), lastResult = result) }
