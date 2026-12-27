@@ -143,8 +143,10 @@ private fun SavedServer(nav: Nav, saved: ServerConfig, onEdit: () -> Unit, onFor
                 }
                 Icon(Icons.Outlined.Edit, "Modifica")
             }
-            Text("Indirizzo: ${saved.host}:${saved.port}", Modifier.padding(top = 8.dp))
-            if (saved.tailscale.isNotBlank()) Text("Tailscale: ${saved.tailscale}")
+            val away = Tailscale.isTailscaleIp(saved.host)
+            Text("IP normale: " + if (away) "non impostato" else saved.host, Modifier.padding(top = 8.dp))
+            Text("IP Tailscale: " + if (away) saved.host else saved.tailscale.ifBlank { "non impostato" })
+            Text("Porta: ${saved.port}")
             Text("Utente: ${saved.user}")
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 when {
@@ -180,16 +182,24 @@ private fun SavedServer(nav: Nav, saved: ServerConfig, onEdit: () -> Unit, onFor
     )
 }
 
-/** Tre passi: scegli il dispositivo, scrivi l'accesso, salva. */
+@Composable
+private fun Step(title: String) = Text(
+    title,
+    Modifier.padding(start = 32.dp), style = MaterialTheme.typography.titleSmall,
+    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+)
+
+/** Tre passi: scegli il dispositivo (o scrivi gli indirizzi), scrivi l'accesso, salva. */
 @Composable
 private fun ServerForm(saved: ServerConfig, onSave: (ServerConfig) -> Unit) {
     val ctx = LocalContext.current
-    var host by rememberSaveable { mutableStateOf(saved.host) }
+    // Un server salvato solo con l'indirizzo Tailscale va nel suo campo
+    val onlyTailscale = Tailscale.isTailscaleIp(saved.host)
+    var host by rememberSaveable { mutableStateOf(if (onlyTailscale) "" else saved.host) }
     var port by rememberSaveable { mutableStateOf(saved.port.toString()) }
     var user by rememberSaveable { mutableStateOf(saved.user) }
     var password by rememberSaveable { mutableStateOf(saved.password) }
-    var tailscale by rememberSaveable { mutableStateOf(saved.tailscale) }
-    var manual by rememberSaveable { mutableStateOf(false) }
+    var tailscale by rememberSaveable { mutableStateOf(if (onlyTailscale) saved.host else saved.tailscale) }
     var found by remember { mutableStateOf(emptyList<Finder.Found>()) }
     var searching by remember { mutableStateOf(false) }
     var round by remember { mutableIntStateOf(0) }
@@ -216,12 +226,18 @@ private fun ServerForm(saved: ServerConfig, onSave: (ServerConfig) -> Unit) {
             MLNavRow(
                 f.name, (if (f.viaTailscale) "Tailscale · " else "Rete locale · ") + f.host,
                 icon = if (f.viaTailscale) Icons.Outlined.VpnKey else Icons.Outlined.Dns,
-                trailing = { if (f.host == host) Icon(Icons.Filled.CheckCircle, "Scelto", tint = MaterialTheme.colorScheme.primary) },
+                trailing = { if (f.host == host || f.host == tailscale) Icon(Icons.Filled.CheckCircle, "Scelto", tint = MaterialTheme.colorScheme.primary) },
             ) {
-                host = f.host
                 port = f.port.toString()
-                // L'indirizzo Tailscale è quello di questo dispositivo, se lo si conosce
-                tailscale = if (f.viaTailscale) "" else Server.known().firstOrNull { it.first == f.name }?.second.orEmpty()
+                // L'altro indirizzo è quello di questo stesso dispositivo, se lo si conosce
+                if (f.viaTailscale) {
+                    if (f.name != Server.name()) host = ""
+                    tailscale = f.host
+                } else {
+                    host = f.host
+                    tailscale = Server.known().firstOrNull { it.first == f.name }?.second
+                        ?: tailscale.takeIf { f.name == Server.name() }.orEmpty()
+                }
             }
         }
         MLNavRow(
@@ -229,33 +245,25 @@ private fun ServerForm(saved: ServerConfig, onSave: (ServerConfig) -> Unit) {
             if (found.isEmpty() && !searching) "Nessuno: accendi l'Accesso da rete in MLFileManager sull'altro dispositivo" else null,
             trailing = { if (searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
         ) { if (!searching) round++ }
-        MLNavRow(
-            "Scrivi l'indirizzo a mano",
-            "Con Tailscale la prima volta serve l'IP 100.x del server",
-            icon = Icons.Outlined.Edit, trailing = null,
-        ) { manual = !manual }
     }
 
-    if (manual) {
-        OutlinedTextField(host, { host = it.trim() }, field, label = { Text("Indirizzo IP (anche Tailscale)") }, singleLine = true)
-        OutlinedTextField(
-            port, { port = it.filter(Char::isDigit) }, field, label = { Text("Porta") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
-        if (!Tailscale.isTailscaleIp(host)) OutlinedTextField(
-            tailscale, { tailscale = it.trim() }, field, label = { Text("IP Tailscale per fuori casa (facoltativo)") }, singleLine = true,
-        )
-        val app = ctx.packageManager.getLaunchIntentForPackage("com.tailscale.ipn")
-        if (app != null) TextButton({ ctx.startActivity(app) }, field) { Text("Apri Tailscale per copiare l'IP") }
-    } else if (host.isNotBlank()) {
-        Text("Dispositivo scelto: $host", field.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary)
-    }
-
-    Text(
-        "2. Accesso",
-        Modifier.padding(start = 32.dp), style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+    Step("2. Indirizzi")
+    OutlinedTextField(
+        host, { host = it.trim() }, field, singleLine = true,
+        label = { Text("IP normale (rete di casa)") }, placeholder = { Text("es. 192.168.1.20") },
     )
+    OutlinedTextField(
+        tailscale, { tailscale = it.trim() }, field, singleLine = true,
+        label = { Text("IP Tailscale (fuori casa)") }, placeholder = { Text("es. 100.x.y.z") },
+    )
+    OutlinedTextField(
+        port, { port = it.filter(Char::isDigit) }, field, label = { Text("Porta") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    )
+    val app = ctx.packageManager.getLaunchIntentForPackage("com.tailscale.ipn")
+    if (app != null) TextButton({ ctx.startActivity(app) }, field) { Text("Apri Tailscale per copiare l'IP") }
+
+    Step("3. Accesso")
     OutlinedTextField(user, { user = it.trim() }, field, label = { Text("Nome utente") }, singleLine = true)
     OutlinedTextField(
         password, { password = it }, field, label = { Text("Password") }, singleLine = true,
@@ -263,8 +271,12 @@ private fun ServerForm(saved: ServerConfig, onSave: (ServerConfig) -> Unit) {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
     Button(
-        onClick = { onSave(ServerConfig(host, port.toIntOrNull() ?: 6235, user, password, tailscale, saved.folder)) },
-        enabled = host.isNotBlank(),
+        // Basta uno dei due indirizzi
+        onClick = {
+            val first = host.ifBlank { tailscale }
+            onSave(ServerConfig(first, port.toIntOrNull() ?: 6235, user, password, if (first == tailscale) "" else tailscale, saved.folder))
+        },
+        enabled = host.isNotBlank() || tailscale.isNotBlank(),
         modifier = field,
     ) { Text("Salva") }
 }
