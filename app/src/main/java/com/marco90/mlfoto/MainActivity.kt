@@ -23,6 +23,7 @@ class MLApp : Application(), ImageLoaderFactory {
         super.onCreate()
         Library.init(this)
         com.marco90.mlfoto.data.Stacks.init(this)
+        com.marco90.mlfoto.data.Texts.init(this)
         HomeFolders.init(this)
         Places.init(this)
         Albums.init(this)

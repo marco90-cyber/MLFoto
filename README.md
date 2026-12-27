@@ -29,3 +29,4 @@ Stile Google Foto: barra in basso flottante, stato del backup in alto, luogo sot
 
 - Pile di foto simili, ricordi in alto nella galleria, anni e mesi sulla maniglia di scorrimento
 - Coda dei caricamenti del backup con "Riprova"
+- Ricerca del testo scritto nelle foto (ML Kit, sul telefono)

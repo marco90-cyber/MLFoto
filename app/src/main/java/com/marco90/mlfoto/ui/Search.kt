@@ -1,5 +1,7 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import com.marco90.mlfoto.data.Texts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -57,13 +59,16 @@ fun SearchScreen(nav: Nav) {
     val photos by Library.photos.collectAsState()
     val places by Places.places.collectAsState()
     val indexing by Places.indexing.collectAsState()
+    val texts by Texts.texts.collectAsState()
+    val reading by Texts.left.collectAsState()
+    LaunchedEffect(photos) { photos?.let { Texts.index(it) } }
     var text by rememberSaveable { mutableStateOf("") }
     // Intervallo di date come giorni (epochDay); -1 = nessun filtro
     var from by rememberSaveable { mutableStateOf(-1L) }
     var to by rememberSaveable { mutableStateOf(-1L) }
     var picking by remember { mutableStateOf(false) }
 
-    val results = remember(photos, places, text, from, to) {
+    val results = remember(photos, places, texts, text, from, to) {
         val words = text.lowercase(Locale.ITALY).split(' ').filter { it.isNotBlank() }
         if (words.isEmpty() && from < 0) emptyList()
         else {
@@ -71,7 +76,7 @@ fun SearchScreen(nav: Nav) {
             photos.orEmpty().filter { p ->
                 val day = dayOf(p.date)
                 if (from >= 0 && day.toEpochDay() !in from..to) return@filter false
-                val all = "${p.name} ${p.bucket} ${places[p.id]?.name.orEmpty()} ${day.format(format)} ${if (p.video) "video" else "foto"}"
+                val all = "${p.name} ${p.bucket} ${places[p.id]?.name.orEmpty()} ${day.format(format)} ${if (p.video) "video" else "foto"} ${texts[Texts.key(p)].orEmpty()}"
                     .lowercase(Locale.ITALY)
                 words.all { it in all }
             }
@@ -85,7 +90,7 @@ fun SearchScreen(nav: Nav) {
         empty = if (text.isBlank() && from < 0) "Cerca per luogo, data o nome" else "Nessun risultato",
         header = {
             Column(Modifier.fillMaxWidth()) {
-                MLSearchField(text, { text = it }, placeholder = "Milano, dicembre 2025…")
+                MLSearchField(text, { text = it }, placeholder = "Milano, dicembre 2025, scontrino…")
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -102,6 +107,10 @@ fun SearchScreen(nav: Nav) {
                         AssistChip(onClick = { picking = true }, label = { Text("Date") }, leadingIcon = { Icon(Icons.Outlined.DateRange, null) })
                     }
                 }
+                if (reading > 0) Text(
+                    "Leggo il testo nelle foto: ne restano $reading", Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 if (indexing) {
                     Text("Sto leggendo i luoghi delle foto…", Modifier.padding(horizontal = 16.dp))
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
