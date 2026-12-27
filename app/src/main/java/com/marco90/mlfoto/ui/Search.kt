@@ -61,6 +61,7 @@ fun SearchScreen(nav: Nav) {
     val indexing by Places.indexing.collectAsState()
     val texts by Texts.texts.collectAsState()
     val reading by Texts.left.collectAsState()
+    val things by Texts.things.collectAsState()
     LaunchedEffect(photos) { photos?.let { Texts.index(it) } }
     var text by rememberSaveable { mutableStateOf("") }
     // Intervallo di date come giorni (epochDay); -1 = nessun filtro
@@ -68,7 +69,7 @@ fun SearchScreen(nav: Nav) {
     var to by rememberSaveable { mutableStateOf(-1L) }
     var picking by remember { mutableStateOf(false) }
 
-    val results = remember(photos, places, texts, text, from, to) {
+    val results = remember(photos, places, texts, things, text, from, to) {
         val words = text.lowercase(Locale.ITALY).split(' ').filter { it.isNotBlank() }
         if (words.isEmpty() && from < 0) emptyList()
         else {
@@ -76,7 +77,7 @@ fun SearchScreen(nav: Nav) {
             photos.orEmpty().filter { p ->
                 val day = dayOf(p.date)
                 if (from >= 0 && day.toEpochDay() !in from..to) return@filter false
-                val all = "${p.name} ${p.bucket} ${places[p.id]?.name.orEmpty()} ${day.format(format)} ${if (p.video) "video" else "foto"} ${texts[Texts.key(p)].orEmpty()}"
+                val all = "${p.name} ${p.bucket} ${places[p.id]?.name.orEmpty()} ${day.format(format)} ${if (p.video) "video" else "foto"} ${texts[Texts.key(p)].orEmpty()} ${things[Texts.key(p)].orEmpty()}"
                     .lowercase(Locale.ITALY)
                 words.all { it in all }
             }
@@ -85,12 +86,12 @@ fun SearchScreen(nav: Nav) {
     PhotoGrid(
         nav, "Cerca", results,
         emptyContent = if (text.isBlank() && from < 0) ({
-            Explore(nav, photos.orEmpty(), places) { text = it }
+            Explore(nav, photos.orEmpty(), places, things) { text = it }
         }) else null,
         empty = if (text.isBlank() && from < 0) "Cerca per luogo, data o nome" else "Nessun risultato",
         header = {
             Column(Modifier.fillMaxWidth()) {
-                MLSearchField(text, { text = it }, placeholder = "Milano, dicembre 2025, scontrino…")
+                MLSearchField(text, { text = it }, placeholder = "Cane, mare, Milano, scontrino…")
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -108,7 +109,7 @@ fun SearchScreen(nav: Nav) {
                     }
                 }
                 if (reading > 0) Text(
-                    "Leggo il testo nelle foto: ne restano $reading", Modifier.padding(horizontal = 16.dp),
+                    "Guardo cosa c'è nelle foto: ne restano $reading", Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (indexing) {
@@ -144,7 +145,17 @@ fun SearchScreen(nav: Nav) {
 
 /** Prima di scrivere: luoghi e categorie con l'anteprima, come in Google Foto. */
 @Composable
-private fun Explore(nav: Nav, photos: List<Photo>, places: kotlin.collections.Map<Long, Place>, onPlace: (String) -> Unit) {
+private fun Explore(
+    nav: Nav, photos: List<Photo>, places: kotlin.collections.Map<Long, Place>,
+    things: kotlin.collections.Map<String, String>, onPlace: (String) -> Unit,
+) {
+    val seen = remember(photos, things) {
+        val byThing = LinkedHashMap<String, MutableList<Photo>>()
+        photos.forEach { p ->
+            things[Texts.key(p)]?.split('|')?.filter { it.isNotEmpty() }?.forEach { byThing.getOrPut(it) { ArrayList() }.add(p) }
+        }
+        byThing.entries.sortedByDescending { it.value.size }.take(20)
+    }
     val cities = remember(photos, places) {
         photos.filter { !places[it.id]?.city.isNullOrBlank() }.groupBy { places.getValue(it.id).city }
             .entries.sortedByDescending { it.value.size }.take(20).map { Triple(it.key, it.value.size, it.value.first()) }
@@ -163,6 +174,16 @@ private fun Explore(nav: Nav, photos: List<Photo>, places: kotlin.collections.Ma
             Text("Luoghi", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 cities.forEach { (city, count, cover) -> Tile(city, count, cover, Modifier.width(120.dp)) { onPlace(city) } }
+            }
+        }
+        if (seen.isNotEmpty()) {
+            Text("Cose", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                seen.forEach { (name, list) ->
+                    Tile(name.replaceFirstChar { it.uppercase() }, list.size, list.first(), Modifier.width(120.dp)) {
+                        nav.push(Screen.Selection(name.replaceFirstChar { it.uppercase() }, list.map { it.id }))
+                    }
+                }
             }
         }
         Text("Categorie", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)

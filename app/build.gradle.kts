@@ -88,8 +88,9 @@ dependencies {
     // Collegamento FTP al server del backup
     implementation("commons-net:commons-net:3.11.1")
 
-    // Lettura del testo nelle foto, tutta sul telefono
+    // Testo e cose nelle foto, riconosciuti sul telefono
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:image-labeling:17.0.9")
 
     // Serve solo per il tema XML Material3 della finestra
     implementation("com.google.android.material:material:1.12.0")

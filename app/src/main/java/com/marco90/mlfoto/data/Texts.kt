@@ -1,5 +1,9 @@
 package com.marco90.mlfoto.data
 
+import com.google.android.gms.tasks.Task
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import kotlin.coroutines.cancellation.CancellationException
 import android.content.Context
 import android.util.Log
 import com.google.mlkit.vision.common.InputImage
@@ -18,7 +22,7 @@ import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Le parole scritte dentro le foto, lette sul telefono (ML Kit) e tenute solo lì. */
+/** Le parole scritte nelle foto e le cose che si vedono, riconosciute sul telefono (ML Kit) e tenute solo lì. */
 object Texts {
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -27,7 +31,11 @@ object Texts {
     private val _texts = MutableStateFlow<Map<String, String>>(emptyMap())
     val texts: StateFlow<Map<String, String>> = _texts
 
-    /** Quante foto restano da leggere; 0 = finito. */
+    /** Le cose riconosciute in ogni foto, in italiano, separate da "|". */
+    private val _things = MutableStateFlow<Map<String, String>>(emptyMap())
+    val things: StateFlow<Map<String, String>> = _things
+
+    /** Quante foto restano da guardare; 0 = finito. */
     private val _left = MutableStateFlow(0)
     val left: StateFlow<Int> = _left
 
@@ -38,44 +46,68 @@ object Texts {
     }
 
     private val file get() = File(app.filesDir, "testi.txt")
+    private val thingsFile get() = File(app.filesDir, "cose.txt")
 
-    /** Legge le foto non ancora lette, dalla più recente; riprende da dove era rimasto. */
+    private fun read(file: File): HashMap<String, String> {
+        val map = HashMap<String, String>()
+        try {
+            if (file.exists()) file.forEachLine { map[it.substringBefore('\t')] = it.substringAfter('\t', "") }
+        } catch (_: Exception) {
+        }
+        return map
+    }
+
+    private suspend fun <T> Task<T>.result(): T = suspendCancellableCoroutine { c ->
+        addOnSuccessListener { c.resume(it) }
+        addOnFailureListener { c.resumeWithException(it) }
+    }
+
+    /** Guarda le foto non ancora viste, dalla più recente; riprende da dove era rimasto. */
     @Synchronized
     fun index(photos: List<Photo>) {
         if (job?.isActive == true) return
         job = scope.launch {
-            val done = HashMap<String, String>()
-            try {
-                if (file.exists()) file.forEachLine { done[it.substringBefore('\t')] = it.substringAfter('\t', "") }
-            } catch (_: Exception) {
-            }
-            _texts.value = HashMap(done)
-            val todo = photos.filter { !it.video && key(it) !in done }
+            val words = read(file)
+            val seen = read(thingsFile)
+            _texts.value = HashMap(words)
+            _things.value = HashMap(seen)
+            val todo = photos.filter { !it.video && (key(it) !in words || key(it) !in seen) }
             if (todo.isEmpty()) return@launch
             val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val labeler = ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(0.7f).build())
             try {
                 todo.forEachIndexed { i, p ->
                     _left.value = todo.size - i
-                    val text = try {
+                    val key = key(p)
+                    try {
                         val image = InputImage.fromBitmap(Editing.load(app, p, 1600), 0)
-                        suspendCancellableCoroutine<String> { c ->
-                            reader.process(image)
-                                .addOnSuccessListener { c.resume(it.text) }
-                                .addOnFailureListener { c.resumeWithException(it) }
+                        if (key !in words) {
+                            val clean = reader.process(image).result().text.replace(Regex("\\s+"), " ").trim().lowercase(Locale.ITALY)
+                            words[key] = clean
+                            file.appendText("$key\t$clean\n")
                         }
+                        if (key !in seen) {
+                            val found = labeler.process(image).result()
+                                .mapNotNull { Labels.italian[it.text.lowercase(Locale.US)] }.joinToString("|")
+                            seen[key] = found
+                            thingsFile.appendText("$key\t$found\n")
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Throwable) {
-                        Log.w("MLFoto", "Testo di ${p.name} non letto: ${e.message}")
-                        return@forEachIndexed
+                        Log.w("MLFoto", "Foto ${p.name} non analizzata: ${e.message}")
                     }
-                    val clean = text.replace(Regex("\\s+"), " ").trim().lowercase(Locale.ITALY)
-                    done[key(p)] = clean
-                    file.appendText(key(p) + "\t" + clean + "\n")
-                    if (i % 20 == 0) _texts.value = HashMap(done)
+                    if (i % 20 == 0) {
+                        _texts.value = HashMap(words)
+                        _things.value = HashMap(seen)
+                    }
                 }
             } finally {
-                _texts.value = HashMap(done)
+                _texts.value = HashMap(words)
+                _things.value = HashMap(seen)
                 _left.value = 0
                 reader.close()
+                labeler.close()
             }
         }
     }
