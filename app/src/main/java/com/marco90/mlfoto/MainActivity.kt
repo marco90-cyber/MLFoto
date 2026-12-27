@@ -10,6 +10,7 @@ import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
 import com.marco90.mlfoto.backup.Backup
 import com.marco90.mlfoto.backup.BackupJob
+import com.marco90.mlfoto.backup.RemoteDelete
 import com.marco90.mlfoto.data.Albums
 import com.marco90.mlfoto.data.HomeFolders
 import com.marco90.mlfoto.data.Library
@@ -26,6 +27,7 @@ class MLApp : Application(), ImageLoaderFactory {
         Albums.init(this)
         Server.init(this)
         Backup.init(this)
+        RemoteDelete.init(this)
         BackupJob.apply(this)
     }
 

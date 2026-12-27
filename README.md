@@ -14,7 +14,7 @@ Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
 - Server: si sfoglia il backup (FTP) a elenco o griglia, con anteprime e il segno delle foto sincronizzate con il telefono
 - Apre foto e video da fotocamera e altre app (galleria predefinita)
 - Cestino di Android
-- Backup automatico di foto, video e album scelti sul server (PC o telefono con [MLFileManager](https://github.com/marco90-cyber/MLFileManager)), anche fuori casa con Tailscale; non cancella e non sovrascrive nulla
+- Backup automatico di foto, video e album scelti sul server (PC o telefono con [MLFileManager](https://github.com/marco90-cyber/MLFileManager)), anche fuori casa con Tailscale; non sovrascrive nulla; cancella sul server solo se attivi "Cancella anche sul server" ed elimini per sempre da MLFoto
 
 L'APK si scarica dalle Release.
 

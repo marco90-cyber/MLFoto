@@ -51,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.marco.mltheme.MLTheme
 import com.marco90.mlfoto.AppUpdateHost
+import com.marco90.mlfoto.backup.RemoteDelete
 import com.marco90.mlfoto.data.Library
 import com.marco90.mlfoto.data.Server
 import com.marco90.mlfoto.data.ServerItem
@@ -115,6 +116,7 @@ fun AppRoot() {
                 LaunchedEffect(resumed) {
                     Library.reload()
                     Server.check()
+                    RemoteDelete.retry()
                 }
                 Content()
             }

@@ -255,6 +255,13 @@ object Server {
         try { copiedFile.appendText(new.joinToString("") { "\n$it" }) } catch (_: Exception) { }
     }
 
+    /** Questi file non ci sono più. */
+    @Synchronized
+    fun unmark(keys: List<String>) {
+        _copied.value = _copied.value - keys.toSet()
+        try { copiedFile.writeText(_copied.value.joinToString("\n")) } catch (_: Exception) { }
+    }
+
     /** Il backup ha appena copiato questo file. */
     @Synchronized
     fun markCopied(key: String) {

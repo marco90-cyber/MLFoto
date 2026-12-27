@@ -185,6 +185,10 @@ fun BackupScreen(nav: Nav) {
             }
         }
 
+        MLGroup {
+            DeleteOnServerRow()
+        }
+
         MLGroup("Cosa salvare") {
             MLSwitchRow("Foto della fotocamera", "Cartella DCIM", c.photos, icon = Icons.Outlined.Image) { v -> Backup.update { it.copy(photos = v) } }
             MLSwitchRow("Video", "DCIM e Movies", c.videos, icon = Icons.Outlined.Movie) { v -> Backup.update { it.copy(videos = v) } }
@@ -246,7 +250,7 @@ fun BackupScreen(nav: Nav) {
             }
         }
         Text(
-            "Il backup copia solo dal telefono al server: non cancella nulla.",
+            "Il backup copia dal telefono al server. Cancella sul server solo se attivi \"Cancella anche sul server\".",
             Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall,
         )
     }

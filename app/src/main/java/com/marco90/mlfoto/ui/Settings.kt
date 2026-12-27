@@ -63,6 +63,7 @@ fun SettingsScreen(nav: Nav) {
                 },
                 icon = Icons.Outlined.CloudUpload,
             ) { nav.push(Screen.Backup) }
+            DeleteOnServerRow()
         }
         MLGroup("Libreria") {
             MLNavRow(

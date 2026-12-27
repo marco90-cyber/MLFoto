@@ -111,6 +111,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.marco90.mlfoto.backup.RemoteDelete
 import com.marco90.mlfoto.data.Albums
 import com.marco90.mlfoto.data.HomeFolders
 import com.marco90.mlfoto.data.Library
@@ -177,17 +178,21 @@ class MediaActions(val trash: (List<Photo>) -> Unit, val restore: (List<Photo>) 
 @Composable
 fun rememberMediaActions(done: () -> Unit = {}): MediaActions {
     val ctx = LocalContext.current
+    // Le foto in attesa di conferma per l'eliminazione definitiva
+    var deleting by remember { mutableStateOf(emptyList<Photo>()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         if (it.resultCode == Activity.RESULT_OK) {
+            if (deleting.isNotEmpty()) RemoteDelete.deleted(deleting)
+            deleting = emptyList()
             Library.reload()
             done()
         }
     }
     fun run(sender: android.content.IntentSender) = launcher.launch(IntentSenderRequest.Builder(sender).build())
     return MediaActions(
-        trash = { l -> if (l.isNotEmpty()) run(MediaStore.createTrashRequest(ctx.contentResolver, l.map { it.uri }, true).intentSender) },
-        restore = { l -> if (l.isNotEmpty()) run(MediaStore.createTrashRequest(ctx.contentResolver, l.map { it.uri }, false).intentSender) },
-        delete = { l -> if (l.isNotEmpty()) run(MediaStore.createDeleteRequest(ctx.contentResolver, l.map { it.uri }).intentSender) },
+        trash = { l -> deleting = emptyList(); if (l.isNotEmpty()) run(MediaStore.createTrashRequest(ctx.contentResolver, l.map { it.uri }, true).intentSender) },
+        restore = { l -> deleting = emptyList(); if (l.isNotEmpty()) run(MediaStore.createTrashRequest(ctx.contentResolver, l.map { it.uri }, false).intentSender) },
+        delete = { l -> deleting = l; if (l.isNotEmpty()) run(MediaStore.createDeleteRequest(ctx.contentResolver, l.map { it.uri }).intentSender) },
     )
 }
 

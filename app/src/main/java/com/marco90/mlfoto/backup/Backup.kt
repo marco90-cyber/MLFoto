@@ -61,8 +61,8 @@ data class Progress(val name: String, val files: Int, val totalFiles: Int, val b
 }
 
 /**
- * Backup a senso unico, telefono -> server. Non cancella e non sovrascrive nulla:
- * né sul telefono né sul server.
+ * Backup a senso unico, telefono -> server. Non cancella e non sovrascrive nulla
+ * (la cancellazione facoltativa sta in RemoteDelete).
  */
 object Backup {
     private lateinit var app: Context
@@ -172,6 +172,19 @@ object Backup {
         File(app.filesDir, "backup").listFiles()?.forEach { it.delete() }
     }
 
+    /** Foto eliminate per sempre: si tolgono dal diario e dall'elenco delle copiate. */
+    fun forget(photos: List<Photo>) {
+        val gone = photos.mapTo(HashSet()) { relative(it) + "|" + it.size }
+        val journal = journal()
+        try {
+            if (journal.exists()) journal.writeText(
+                journal.readLines().filterNot { it.substringBeforeLast('|') in gone }.joinToString("") { it + "\n" }
+            )
+        } catch (_: Exception) {
+        }
+        Server.unmark(photos.map { Server.key(it) })
+    }
+
     // ---------- Cosa copiare ----------
 
     private fun relative(p: Photo) = listOf(p.path.trim('/'), p.name).filter { it.isNotEmpty() }.joinToString("/")
@@ -197,6 +210,7 @@ object Backup {
     private suspend fun run(manual: Boolean) {
         val config = _config.value
         if (!Server.config.value.ready) return
+        RemoteDelete.flush()
         if (!app.canRead() || app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             save("Apri MLFoto e consenti l'accesso a foto e posizione")
             return
