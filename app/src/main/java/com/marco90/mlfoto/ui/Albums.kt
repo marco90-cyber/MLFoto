@@ -1,6 +1,12 @@
 package com.marco90.mlfoto.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +26,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -60,6 +65,7 @@ private fun Cover(title: String, count: Int, cover: Photo?, onClick: () -> Unit)
     }
 }
 
+/** Raccolte, come in Google Foto: scorciatoie in alto (con il cestino), poi le raccolte e i tuoi album. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumsScreen(nav: Nav) {
@@ -68,35 +74,106 @@ fun AlbumsScreen(nav: Nav) {
     val list = photos.orEmpty()
     val byId = remember(list) { list.associateBy { it.id } }
     val folders = remember(list) { list.groupBy { it.bucketId }.values.sortedByDescending { it.size } }
+    val videos = remember(list) { list.filter { it.video } }
+    val screenshots = remember(list) { list.filter { it.path.trim('/').substringAfterLast('/').equals("Screenshots", ignoreCase = true) } }
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Album", fontWeight = FontWeight.SemiBold) },
-            actions = {
-                IconButton({ nav.push(Screen.Map) }) { Icon(Icons.Outlined.Map, "Mappa") }
-                IconButton({ nav.push(Screen.ServerFolder("")) }) { Icon(Icons.Outlined.Dns, "Sul server") }
-                IconButton({ nav.push(Screen.Duplicates) }) { Icon(Icons.Outlined.ContentCopy, "Doppioni") }
-                IconButton({ nav.push(Screen.Trash) }) { Icon(Icons.Outlined.DeleteSweep, "Cestino") }
-            },
-        )
+        TopAppBar(title = { Text("Raccolte", fontWeight = FontWeight.SemiBold) })
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            item { Shortcut("Cestino", Icons.Outlined.Delete) { nav.push(Screen.Trash) } }
+            item { Shortcut("Mappa", Icons.Outlined.Map) { nav.push(Screen.Map) } }
+            item { Shortcut("Sul server", Icons.Outlined.Dns) { nav.push(Screen.ServerFolder("")) } }
+            item { Shortcut("Doppioni", Icons.Outlined.ContentCopy) { nav.push(Screen.Duplicates) } }
+
+            item {
+                Collection("Sul dispositivo", "${folders.size} cartelle", folders.take(4).map { it.first() }) {
+                    nav.push(Screen.DeviceFolders)
+                }
+            }
+            if (videos.isNotEmpty()) item {
+                Collection("Video", "${videos.size}", videos.take(4)) {
+                    nav.push(Screen.Selection("Video", videos.map { it.id }))
+                }
+            }
+            if (screenshots.isNotEmpty()) item {
+                Collection("Screenshot", "${screenshots.size}", screenshots.take(4)) {
+                    nav.push(Screen.Selection("Screenshot", screenshots.map { it.id }))
+                }
+            }
+
+            item(span = { GridItemSpan(maxLineSpan) }) { Text("Album", style = MaterialTheme.typography.titleMedium) }
+            if (albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    "Nessun album: seleziona le foto e tocca \"Aggiungi a un album\".",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(albums.keys.toList(), key = { "a$it" }) { name ->
+                val mine = albums[name].orEmpty().mapNotNull { byId[it] }
+                Cover(name, mine.size, mine.maxByOrNull { it.date }) { nav.push(Screen.Album(name)) }
+            }
+        }
+    }
+}
+
+/** Le cartelle del telefono. */
+@Composable
+fun DeviceFoldersScreen(nav: Nav) {
+    val photos by Library.photos.collectAsState()
+    val folders = remember(photos) { photos.orEmpty().groupBy { it.bucketId }.values.sortedByDescending { it.size } }
+
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        FileBar("Sul dispositivo", { nav.pop() })
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(16.dp),
         ) {
-            if (albums.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) { Text("I tuoi album", style = MaterialTheme.typography.titleMedium) }
-                items(albums.keys.toList(), key = { "a$it" }) { name ->
-                    val mine = albums[name].orEmpty().mapNotNull { byId[it] }
-                    Cover(name, mine.size, mine.maxByOrNull { it.date }) { nav.push(Screen.Album(name)) }
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) { Text("Cartelle", style = MaterialTheme.typography.titleMedium) }
             items(folders, key = { "f${it.first().bucketId}" }) { f ->
                 Cover(f.first().bucket, f.size, f.first()) { nav.push(Screen.Folder(f.first().bucketId, f.first().bucket)) }
             }
         }
+    }
+}
+
+@Composable
+private fun Shortcut(title: String, icon: ImageVector, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Text(title, Modifier.padding(start = 12.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** Riquadro di una raccolta: quattro anteprime in un quadrato. */
+@Composable
+private fun Collection(title: String, subtitle: String, photos: List<Photo>, onClick: () -> Unit) {
+    Column(Modifier.clickable(onClick = onClick)) {
+        Column(
+            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            repeat(2) { row ->
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    repeat(2) { col ->
+                        val p = photos.getOrNull(row * 2 + col)
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            if (p != null) AsyncImage(p.uri, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
+        }
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

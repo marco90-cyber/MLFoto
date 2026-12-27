@@ -3,7 +3,7 @@
 Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
 
 - Galleria con timeline per data
-- Cartelle e album personali (non spostano i file)
+- Raccolte come in Google Foto: cestino, mappa, server, doppioni, cartelle del dispositivo, video, screenshot e album personali (non spostano i file)
 - Scelta delle cartelle (Home, backup, server) come in un file manager, con le spunte
 - Ricerca per luogo, data e nome
 - Editor: ritaglio, rotazione, specchio, luminosità, contrasto, colore, filtri, disegno e ridimensionamento (salva una copia in `DCIM/MLFoto`)

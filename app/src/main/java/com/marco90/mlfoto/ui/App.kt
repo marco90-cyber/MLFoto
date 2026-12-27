@@ -66,6 +66,7 @@ sealed interface Screen {
     data object Backup : Screen
     data object Cloud : Screen
     data object Trash : Screen
+    data object DeviceFolders : Screen
     data object PickHome : Screen
     data object PickBackup : Screen
     data object PickServer : Screen
@@ -156,6 +157,7 @@ private fun Page(nav: Nav, current: Screen) {
             Screen.Backup -> BackupScreen(nav)
             Screen.Cloud -> CloudScreen(nav)
             Screen.Trash -> TrashScreen(nav)
+            Screen.DeviceFolders -> DeviceFoldersScreen(nav)
             Screen.PickHome -> HomeFoldersScreen(nav)
             Screen.PickBackup -> BackupFoldersScreen(nav)
             Screen.PickServer -> ServerPickScreen(nav)
@@ -177,7 +179,7 @@ private fun Home(nav: Nav) {
             NavigationBar {
                 listOf(
                     "Foto" to Icons.Outlined.PhotoLibrary,
-                    "Album" to Icons.Outlined.PhotoAlbum,
+                    "Raccolte" to Icons.Outlined.PhotoAlbum,
                     "Cerca" to Icons.Outlined.Search,
                 ).forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(selected = nav.tab == i, onClick = { nav.tab = i }, icon = { Icon(icon, null) }, label = { Text(label) })
