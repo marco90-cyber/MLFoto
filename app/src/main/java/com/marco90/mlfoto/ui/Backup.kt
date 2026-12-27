@@ -83,6 +83,7 @@ fun BackupScreen(nav: Nav) {
     val c by Backup.config.collectAsState()
     val running by Backup.running.collectAsState()
     val progress by Backup.progress.collectAsState()
+    val checking by Backup.checking.collectAsState()
     val server by Server.config.collectAsState()
     val photos by Library.photos.collectAsState()
     fun size(bytes: Long) = Formatter.formatFileSize(ctx, bytes)
@@ -133,11 +134,12 @@ fun BackupScreen(nav: Nav) {
                 Text(
                     when {
                         !server.ready -> "Collega il tuo server"
-                        running -> "Backup in corso"
+                        checking -> "Controllo il server"
+                        running -> "Sincronizzazione"
                         left == null -> "Controllo…"
                         left == 0 -> "Backup completato"
-                        left == 1 -> "1 file da salvare"
-                        else -> "$left file da salvare"
+                        left == 1 -> "1 file da sincronizzare"
+                        else -> "$left file da sincronizzare"
                     },
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
                 )
@@ -145,6 +147,7 @@ fun BackupScreen(nav: Nav) {
                     when {
                         !server.ready -> "Scegli il dispositivo e scrivi utente e password"
                         running && p != null -> "${p.files + 1} di ${p.totalFiles} · ${size(p.bytes)} di ${size(p.totalBytes)}\n${p.name}"
+                        checking -> "Guardo cosa c'è già, per non ricopiarlo"
                         running -> "Preparazione…"
                         c.lastRun == 0L -> "Mai eseguito"
                         else -> "Ultimo: " + DateFormat.format("d MMM, HH:mm", c.lastRun) + "\n" + c.lastResult
@@ -162,7 +165,7 @@ fun BackupScreen(nav: Nav) {
                     },
                     modifier = Modifier.padding(top = 16.dp),
                 ) {
-                    Text(if (!server.ready) "Imposta il server" else if (running) "Ferma" else "Esegui backup ora")
+                    Text(if (!server.ready) "Imposta il server" else if (running) "Ferma" else "Sincronizza")
                 }
             }
         }

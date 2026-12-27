@@ -246,6 +246,15 @@ object Server {
         check()
     }
 
+    /** Questi file sono stati trovati sul server. */
+    @Synchronized
+    fun markCopied(keys: List<String>) {
+        val new = keys.filter { it !in _copied.value }
+        if (new.isEmpty()) return
+        _copied.value = _copied.value + new
+        try { copiedFile.appendText(new.joinToString("") { "\n$it" }) } catch (_: Exception) { }
+    }
+
     /** Il backup ha appena copiato questo file. */
     @Synchronized
     fun markCopied(key: String) {

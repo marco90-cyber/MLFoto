@@ -81,6 +81,10 @@ object Backup {
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
 
+    /** true mentre si guarda cosa c'è già sul server. */
+    private val _checking = MutableStateFlow(false)
+    val checking: StateFlow<Boolean> = _checking
+
     private val prefs get() = app.getSharedPreferences("backup", Context.MODE_PRIVATE)
 
     fun init(ctx: Context) {
@@ -141,6 +145,7 @@ object Backup {
     @Synchronized
     private fun finished() {
         _progress.value = null
+        _checking.value = false
         _running.value = false
         job = null
         val w = waiters
@@ -193,6 +198,8 @@ object Backup {
         var copied = 0
         var bytes = 0L
         var problem: String? = null
+        var present = 0
+        var writer: Writer? = null
         val result: String
         try {
             val journal = journal()
@@ -203,13 +210,32 @@ object Backup {
                 .filter { it.size > 0 && it.modified <= limit && wanted(config, it) && key(it) !in done }
                 .sortedWith(compareBy<Photo> { it.video }.thenByDescending { it.modified })
             var waiting = 0
+            // Sincronizzazione: quello che è già sul server si segna come fatto, senza ricopiarlo
+            // (dopo una reinstallazione l'app non ricorda più cosa aveva copiato)
+            if (todo.isNotEmpty()) {
+                _checking.value = true
+                BackupService.start(app)
+                val there = Writer(config.folder).also { writer = it }.existing(todo)
+                if (there.isNotEmpty()) {
+                    journal.appendText(there.joinToString("") { key(it) + "\n" })
+                    Server.markCopied(there.map { Server.key(it) })
+                    present = there.size
+                    val skip = there.mapTo(HashSet()) { key(it) }
+                    todo = todo.filter { key(it) !in skip }
+                }
+                _checking.value = false
+            }
             if (!unmetered(app)) {
                 val now = todo.filter { allowedOnMobile(config, it) }
                 waiting = todo.size - now.size
                 todo = now
             }
             if (todo.isEmpty()) {
-                result = if (waiting > 0) "$waiting file aspettano il Wi-Fi" else "Tutto già copiato"
+                result = when {
+                    waiting > 0 -> "$waiting file aspettano il Wi-Fi" + if (present > 0) ", $present già sul server" else ""
+                    present > 0 -> "Sincronizzato: $present file erano già sul server"
+                    else -> "Tutto già copiato"
+                }
                 save(result)
                 if (waiting == 0) Alerts.ok(app)
                 return
@@ -217,47 +243,43 @@ object Backup {
             val total = todo.sumOf { it.size }
             var sent = 0L
             _progress.value = Progress("", 0, todo.size, 0, total)
-            BackupService.start(app)
-            val writer = Writer(config.folder)
+            val out = writer ?: Writer(config.folder).also { writer = it }
             var failed = 0
             var lastError = ""
             var skipped = 0
-            try {
-                for ((i, p) in todo.withIndex()) {
-                    coroutineContext.ensureActive()
-                    // Il Wi-Fi può sparire a metà
-                    if (!unmetered(app) && !allowedOnMobile(config, p)) {
-                        waiting++
-                        skipped++
-                        continue
-                    }
-                    val before = sent
-                    _progress.value = Progress(p.name, i, todo.size, before, total)
-                    try {
-                        writer.copy(p) { at -> _progress.value = Progress(p.name, i, todo.size, before + at, total) }
-                        journal.appendText(key(p) + "\n")
-                        Server.markCopied(Server.key(p))
-                        copied++
-                        bytes += p.size
-                        sent = before + p.size
-                        failed = 0
-                    } catch (e: LoginException) {
-                        throw e
-                    } catch (e: IOException) {
-                        Log.w("MLFoto", "Backup di ${p.name}: ${e.message}")
-                        lastError = e.message ?: e.javaClass.simpleName
-                        // Tre errori di fila: il server non c'è, si riprova più tardi
-                        if (++failed >= 3) throw e
-                        writer.reset()
-                        delay(2000)
-                    }
+            for ((i, p) in todo.withIndex()) {
+                coroutineContext.ensureActive()
+                // Il Wi-Fi può sparire a metà
+                if (!unmetered(app) && !allowedOnMobile(config, p)) {
+                    waiting++
+                    skipped++
+                    continue
                 }
-            } finally {
-                writer.close()
+                val before = sent
+                _progress.value = Progress(p.name, i, todo.size, before, total)
+                try {
+                    out.copy(p) { at -> _progress.value = Progress(p.name, i, todo.size, before + at, total) }
+                    journal.appendText(key(p) + "\n")
+                    Server.markCopied(Server.key(p))
+                    copied++
+                    bytes += p.size
+                    sent = before + p.size
+                    failed = 0
+                } catch (e: LoginException) {
+                    throw e
+                } catch (e: IOException) {
+                    Log.w("MLFoto", "Backup di ${p.name}: ${e.message}")
+                    lastError = e.message ?: e.javaClass.simpleName
+                    // Tre errori di fila: il server non c'è, si riprova più tardi
+                    if (++failed >= 3) throw e
+                    out.reset()
+                    delay(2000)
+                }
             }
             val left = todo.size - copied - skipped
             if (copied == 0 && left > 0 && lastError.isNotEmpty()) problem = lastError
             result = "Copiati $copied file (${Formatter.formatFileSize(app, bytes)})" +
+                (if (present > 0) ", $present erano già sul server" else "") +
                 (if (waiting > 0) ", $waiting aspettano il Wi-Fi" else "") +
                 (if (left > 0 && lastError.isNotEmpty()) ", $left non riusciti: $lastError" else "")
         } catch (e: CancellationException) {
@@ -269,6 +291,9 @@ object Backup {
             save("Errore dopo $copied file: $why")
             if (!manual) Alerts.failed(app, _config.value.alerts, why)
             return
+        } finally {
+            _checking.value = false
+            writer?.close()
         }
         save(result)
         val failure = problem
@@ -297,6 +322,19 @@ object Backup {
         private val made = HashSet<String>()
 
         private fun get(): FTPClient = client?.takeIf { it.isConnected } ?: Server.dial(search = true).also { client = it }
+
+        /** Quali di questi file sono già sul server: stesso percorso, nome e misura. */
+        suspend fun existing(files: List<Photo>): List<Photo> {
+            val c = get()
+            val context = coroutineContext
+            // Una lettura per cartella, molto più veloce che chiedere file per file
+            return files.groupBy { it.path.trim('/') }.flatMap { (dir, list) ->
+                context.ensureActive()
+                val path = "/" + listOf(folder.trim('/'), dir).filter { it.isNotEmpty() }.joinToString("/")
+                val there = c.listFiles(path).filterNotNull().filter { it.isFile }.associate { it.name to it.size }
+                list.filter { there[it.name] == it.size }
+            }
+        }
 
         suspend fun copy(p: Photo, at: (Long) -> Unit) {
             val c = get()

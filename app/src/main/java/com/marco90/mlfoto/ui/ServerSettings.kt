@@ -59,6 +59,23 @@ import kotlinx.coroutines.withContext
 
 private val green = Color(0xFF34C759)
 
+/** Un indirizzo IP completo, oppure un nome di dispositivo. */
+private fun validAddress(a: String): Boolean {
+    if (!a.matches(Regex("[A-Za-z0-9.-]+"))) return false
+    if (a.any { it.isLetter() }) return true
+    val parts = a.split('.')
+    return parts.size == 4 && parts.all { (it.toIntOrNull() ?: -1) in 0..255 }
+}
+
+/** Toglie "ftp://" e la porta incollata in fondo. */
+private fun cleanAddress(a: String): String {
+    val t = a.trim().removePrefix("ftp://").trimEnd('/')
+    val host = t.substringBeforeLast(':')
+    return if (':' in t && t.substringAfterLast(':').toIntOrNull() != null && validAddress(host)) host else t
+}
+
+private fun wrong(a: String) = a.isNotBlank() && !validAddress(cleanAddress(a))
+
 @Composable
 fun ServerSettingsScreen(nav: Nav) {
     val saved by Server.config.collectAsState()
@@ -249,11 +266,13 @@ private fun ServerForm(saved: ServerConfig, onSave: (ServerConfig) -> Unit) {
 
     Step("2. Indirizzi")
     OutlinedTextField(
-        host, { host = it.trim() }, field, singleLine = true,
+        host, { host = it.replace('\n', ' ').trim() }, field, singleLine = true,
+        isError = wrong(host), supportingText = if (wrong(host)) ({ Text("Indirizzo non valido: 4 numeri separati da punti") }) else null,
         label = { Text("IP normale (rete di casa)") }, placeholder = { Text("es. 192.168.1.20") },
     )
     OutlinedTextField(
-        tailscale, { tailscale = it.trim() }, field, singleLine = true,
+        tailscale, { tailscale = it.replace('\n', ' ').trim() }, field, singleLine = true,
+        isError = wrong(tailscale), supportingText = if (wrong(tailscale)) ({ Text("Indirizzo non valido: 4 numeri separati da punti") }) else null,
         label = { Text("IP Tailscale (fuori casa)") }, placeholder = { Text("es. 100.x.y.z") },
     )
     OutlinedTextField(
@@ -273,10 +292,12 @@ private fun ServerForm(saved: ServerConfig, onSave: (ServerConfig) -> Unit) {
     Button(
         // Basta uno dei due indirizzi
         onClick = {
-            val first = host.ifBlank { tailscale }
-            onSave(ServerConfig(first, port.toIntOrNull() ?: 6235, user, password, if (first == tailscale) "" else tailscale, saved.folder))
+            val home = cleanAddress(host)
+            val away = cleanAddress(tailscale)
+            val first = home.ifBlank { away }
+            onSave(ServerConfig(first, port.toIntOrNull() ?: 6235, user, password, if (first == away) "" else away, saved.folder))
         },
-        enabled = host.isNotBlank() || tailscale.isNotBlank(),
+        enabled = (host.isNotBlank() || tailscale.isNotBlank()) && !wrong(host) && !wrong(tailscale),
         modifier = field,
     ) { Text("Salva") }
 }

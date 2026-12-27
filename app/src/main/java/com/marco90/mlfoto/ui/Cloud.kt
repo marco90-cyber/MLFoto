@@ -132,7 +132,7 @@ fun CloudScreen(nav: Nav) {
                             running -> "Preparazione…"
                             left == null -> "Controllo…"
                             left == 0 -> "Backup completato"
-                            else -> "${if (left == 1) "1 file da salvare" else "$left file da salvare"}" + if (config.auto) "" else " · automatico spento"
+                            else -> "${if (left == 1) "1 file da sincronizzare" else "$left file da sincronizzare"}" + if (config.auto) "" else " · automatico spento"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
