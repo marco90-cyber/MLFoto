@@ -1,6 +1,26 @@
 package com.marco90.mlfoto.ui
 
 import android.content.Context
+import android.text.format.DateFormat
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.BottomSheetScaffold
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.views.overlay.TilesOverlay
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,14 +30,11 @@ import android.util.LruCache
 import android.util.Size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -94,16 +111,22 @@ private fun cluster(points: List<Pair<Photo, Place>>, zoom: Int): List<Pin> {
     }
 }
 
+/** Mappa come in Google Foto: a tutto schermo, con sotto le foto della zona che si sta guardando. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapScreen(nav: Nav) {
     val ctx = LocalContext.current
     val photos by Library.photos.collectAsState()
     val places by Places.places.collectAsState()
-    val points = remember(photos, places) { photos.orEmpty().mapNotNull { p -> places[p.id]?.takeIf { !p.video }?.let { p to it } } }
+    val indexing by Places.indexing.collectAsState()
+    val points = remember(photos, places) { photos.orEmpty().mapNotNull { p -> places[p.id]?.let { p to it } } }
     var zoom by rememberSaveable { mutableStateOf(0.0) }
     var lat by rememberSaveable { mutableStateOf(0.0) }
     var lon by rememberSaveable { mutableStateOf(0.0) }
+    // Cresce quando la mappa si muove: si ricalcolano le foto visibili
+    var moved by remember { mutableIntStateOf(0) }
+    var area by remember { mutableStateOf<BoundingBox?>(null) }
+    val dark = isSystemInDarkTheme()
 
     val map = remember {
         Configuration.getInstance().load(ctx, ctx.getSharedPreferences("mappa", Context.MODE_PRIVATE))
@@ -111,20 +134,24 @@ fun MapScreen(nav: Nav) {
         MapView(ctx).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            isTilesScaledToDpi = true
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 3.0
+            addOnFirstLayoutListener { _, _, _, _, _ -> moved++ }
         }
     }
+    LaunchedEffect(dark) { map.overlayManager.tilesOverlay.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null) }
     // Si parte dal luogo della foto più recente
     LaunchedEffect(points.isNotEmpty()) {
         if (zoom == 0.0) {
             val first = points.firstOrNull()?.second
-            zoom = if (first == null) 5.0 else 9.0
+            zoom = if (first == null) 5.0 else 11.0
             lat = first?.lat ?: 42.0
             lon = first?.lon ?: 12.5
         }
         map.controller.setZoom(zoom)
         map.controller.setCenter(GeoPoint(lat, lon))
+        moved++
     }
     DisposableEffect(map) {
         val listener = object : MapListener {
@@ -132,6 +159,7 @@ fun MapScreen(nav: Nav) {
                 zoom = map.zoomLevelDouble
                 lat = map.mapCenter.latitude
                 lon = map.mapCenter.longitude
+                moved++
                 return false
             }
             override fun onScroll(event: ScrollEvent?) = remember()
@@ -144,6 +172,11 @@ fun MapScreen(nav: Nav) {
             map.onPause()
             map.onDetach()
         }
+    }
+    // Si aspetta che il dito si fermi un attimo
+    LaunchedEffect(moved) {
+        delay(200)
+        if (map.width > 0) area = map.boundingBox
     }
     LaunchedEffect(points, zoom.toInt()) {
         if (zoom == 0.0) return@LaunchedEffect
@@ -160,7 +193,9 @@ fun MapScreen(nav: Nav) {
                 setInfoWindow(null)
                 setOnMarkerClickListener { _, _ ->
                     if (pin.photos.size == 1) nav.push(Screen.Viewer(listOf(pin.photos[0].id), 0))
-                    else nav.push(Screen.Selection("${pin.photos.size} foto qui", pin.photos.map { it.id }))
+                    else map.controller.animateTo(position, map.zoomLevelDouble + 2.0, 500L)
+                    // Un gruppo che non si divide più si apre come elenco
+                    if (pin.photos.size > 1 && map.zoomLevelDouble >= 18.0) nav.push(Screen.Selection("${pin.photos.size} foto qui", pin.photos.map { it.id }))
                     true
                 }
             })
@@ -168,12 +203,60 @@ fun MapScreen(nav: Nav) {
         map.invalidate()
     }
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(if (points.isEmpty()) "Nessuna foto con posizione" else "Mappa") },
-            navigationIcon = { IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
-        )
-        AndroidView({ map }, Modifier.fillMaxSize().navigationBarsPadding().clipToBounds())
+    val visible = remember(points, area) {
+        val box = area
+        if (box == null) emptyList() else points.filter { box.contains(it.second.lat, it.second.lon) }
+    }
+    val shown = remember(visible) { visible.map { it.first } }
+    val ids = remember(shown) { shown.map { it.id } }
+    // Le foto della zona divise per mese
+    val months = remember(shown) { shown.groupBy { DateFormat.format("LLLL yyyy", it.date).toString() }.toList() }
+    val city = remember(visible) {
+        visible.mapNotNull { it.second.city.ifBlank { null } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    }
+    val peek = 240.dp
+
+    BottomSheetScaffold(
+        sheetPeekHeight = peek,
+        sheetContent = {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f)) {
+                Text(
+                    when {
+                        points.isEmpty() -> if (indexing) "Leggo le posizioni delle foto…" else "Nessuna foto con posizione"
+                        shown.isEmpty() -> "Nessuna foto in questa zona"
+                        else -> (if (shown.size == 1) "1 foto" else "${shown.size} foto") + (city?.let { " · $it" } ?: "")
+                    },
+                    Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                LazyVerticalGrid(
+                    GridCells.Fixed(4),
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    months.forEach { (month, list) ->
+                        item(span = { GridItemSpan(maxLineSpan) }, key = month) {
+                            Text(
+                                month.replaceFirstChar { it.uppercase() },
+                                Modifier.padding(start = 16.dp, top = 10.dp, bottom = 6.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        items(list, key = { "${it.video}${it.id}" }) { p ->
+                            Thumb(p, false, onClick = { nav.push(Screen.Viewer(ids, ids.indexOf(p.id))) }, onLongClick = null)
+                        }
+                    }
+                }
+            }
+        },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            AndroidView({ map }, Modifier.fillMaxSize().padding(bottom = peek - 24.dp).clipToBounds())
+            FilledTonalIconButton({ nav.pop() }, Modifier.statusBarsPadding().padding(12.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro")
+            }
+        }
     }
 }
 
