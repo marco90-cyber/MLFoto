@@ -91,6 +91,7 @@ object Server {
     }
 
     fun key(p: Photo) = "${p.name}|${p.size}"
+    fun key(i: ServerItem) = "${i.name}|${i.size}"
 
     // ---------- Collegamento ----------
 
@@ -117,9 +118,13 @@ object Server {
             if (hello.startsWith("220 MLFileManager")) {
                 val name = hello.substringAfter('|', "").trim()
                 if (name.isNotEmpty()) prefs.edit().putString("name", name).apply()
-                if (_config.value.tailscale.isBlank() && f.sendCommand("SITE", "TAILSCALE") == 200) {
+                if (Tailscale.isTailscaleIp(host)) remember(name, host)
+                else if (f.sendCommand("SITE", "TAILSCALE") == 200) {
                     val ip = f.replyString.trim().substringAfter(' ').trim()
-                    if (Tailscale.isTailscaleIp(ip) && ip != c.host) update(_config.value.copy(tailscale = ip))
+                    if (Tailscale.isTailscaleIp(ip)) {
+                        remember(name, ip)
+                        if (_config.value.tailscale.isBlank() && ip != c.host) update(_config.value.copy(tailscale = ip))
+                    }
                 }
             }
         } catch (e: IOException) {
@@ -127,6 +132,35 @@ object Server {
             throw e
         }
         return f
+    }
+
+    // ---------- Server già visti con Tailscale (restano anche se si cambia server) ----------
+
+    private val knownPrefs get() = app.getSharedPreferences("server_noti", Context.MODE_PRIVATE)
+
+    /** Coppie (nome, indirizzo Tailscale). */
+    fun known(): List<Pair<String, String>> = knownPrefs.all.mapNotNull { (ip, name) -> (name as? String)?.let { it to ip } }
+
+    fun remember(name: String, ip: String) {
+        val edit = knownPrefs.edit()
+        // Un dispositivo ha un solo indirizzo Tailscale
+        if (name.isNotEmpty()) known().filter { it.first == name && it.second != ip }.forEach { edit.remove(it.second) }
+        edit.putString(ip, name).apply()
+    }
+
+    fun forget() {
+        save(ServerConfig(folder = _config.value.folder))
+    }
+
+    /** Il nome che il server salvato ha detto l'ultima volta. */
+    fun name(): String? = prefs.getString("name", null)
+
+    /** Prova il collegamento: null se funziona, altrimenti il motivo. Bloccante. */
+    fun test(): String? = try {
+        dial().disconnect()
+        null
+    } catch (e: Exception) {
+        e.message ?: "Server non raggiungibile"
     }
 
     /** Salva un indirizzo imparato, senza dimenticare cosa c'è sul server. */
@@ -142,6 +176,7 @@ object Server {
         val c = _config.value
         if (!c.ready) throw IOException("Il server non è impostato")
         val away = c.tailscale.isNotBlank()
+        if (Tailscale.isTailscaleIp(c.host.trim())) Tailscale.connectAndWait(app)
         val local = try {
             return open(c, c.host.trim(), if (away) 3000 else 8000, mlOnly = away)
         } catch (e: LoginException) {

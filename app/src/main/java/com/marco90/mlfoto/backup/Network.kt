@@ -68,12 +68,16 @@ object Tailscale {
  */
 object Finder {
     /** Un server trovato in rete. */
-    data class Found(val name: String, val host: String, val port: Int)
+    data class Found(val name: String, val host: String, val port: Int) {
+        val viaTailscale get() = Tailscale.isTailscaleIp(host)
+    }
 
     /** Cerca tutti i server MLFileManager con l'Accesso da rete acceso; [onFound] arriva man mano. Bloccante. */
-    fun search(ctx: Context, port: Int, onFound: (Found) -> Unit) {
+    fun search(ctx: Context, port: Int, known: List<Pair<String, String>> = emptyList(), onFound: (Found) -> Unit) {
         val own = ownAddresses()
         val report = { f: Found -> if (f.host !in own) onFound(f) }
+        // Con Tailscale gli annunci non passano: si provano gli indirizzi già conosciuti
+        known.forEach { (name, ip) -> probe(ip, port, name)?.let(report) }
         nearby(ctx, report)
         // Oltre il modem non arriva l'annuncio: si prova indirizzo per indirizzo
         val external = routerExternalIp(ctx) ?: return
@@ -87,6 +91,10 @@ object Finder {
             pool.shutdownNow()
         }
     }
+
+    /** C'è un server MLFileManager a questo indirizzo? (Attesa più lunga, per Tailscale.) */
+    fun probe(ip: String, port: Int, fallback: String = ""): Found? =
+        greeting(ip, port, 3000)?.let { Found(it.ifEmpty { fallback.ifEmpty { ip } }, ip, port) }
 
     private fun ownAddresses(): Set<String> = try {
         NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -196,10 +204,10 @@ object Finder {
     }
 
     /** Nome del telefono nel saluto di un server MLFileManager. */
-    private fun greeting(ip: String, port: Int): String? = try {
+    private fun greeting(ip: String, port: Int, wait: Int = 700): String? = try {
         Socket().use { s ->
-            s.connect(InetSocketAddress(ip, port), 700)
-            s.soTimeout = 1500
+            s.connect(InetSocketAddress(ip, port), wait)
+            s.soTimeout = maxOf(1500, wait)
             val hello = s.getInputStream().bufferedReader().readLine().orEmpty()
             if (hello.startsWith("220 MLFileManager")) hello.substringAfter('|', "").trim() else null
         }
@@ -209,8 +217,12 @@ object Finder {
 
     private fun routerExternalIp(ctx: Context): String? = try {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val gateway = cm.getLinkProperties(cm.activeNetwork)?.routes
-            ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
+        @Suppress("DEPRECATION")
+        val gateway = (listOfNotNull(cm.activeNetwork) + cm.allNetworks)
+            .filter { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == false }
+            .firstNotNullOfOrNull { n ->
+                cm.getLinkProperties(n)?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
+            }
         if (gateway == null) null else Socket().use { s ->
             s.connect(InetSocketAddress(gateway, 49000), 1500)
             s.soTimeout = 2500

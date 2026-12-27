@@ -52,7 +52,6 @@ fun SettingsScreen(nav: Nav) {
     val ctx = LocalContext.current
     val backup by Backup.config.collectAsState()
     val running by Backup.running.collectAsState()
-    var folders by remember { mutableStateOf(false) }
     MLSettingsScaffold("Impostazioni", onBack = { nav.pop() }) {
         MLGroup("Backup") {
             MLNavRow(
@@ -68,9 +67,14 @@ fun SettingsScreen(nav: Nav) {
         MLGroup("Libreria") {
             MLNavRow(
                 "Cartelle nella Home",
-                if (HomeFolders.all) "Tutte" else if (HomeFolders.extra.isEmpty()) "Solo DCIM" else "DCIM e altre ${HomeFolders.extra.size}",
+                when {
+                    HomeFolders.all -> "Tutte"
+                    !HomeFolders.camera -> "${HomeFolders.extra.size} scelte"
+                    HomeFolders.extra.isEmpty() -> "Solo DCIM"
+                    else -> "DCIM e altre ${HomeFolders.extra.size}"
+                },
                 icon = Icons.Outlined.PhotoLibrary,
-            ) { folders = true }
+            ) { nav.push(Screen.PickHome) }
             MLNavRow("Mappa", "Le foto dove le hai scattate", icon = Icons.Outlined.Map) { nav.push(Screen.Map) }
             MLNavRow("Doppioni e simili", "Trova le foto ripetute", icon = Icons.Outlined.ContentCopy) { nav.push(Screen.Duplicates) }
             MLNavRow("Cestino", "Foto e video eliminati", icon = Icons.Outlined.Delete) { nav.push(Screen.Trash) }
@@ -80,7 +84,6 @@ fun SettingsScreen(nav: Nav) {
             MLNavRow("Aggiornamenti", "Versione ${AppUpdate.installedName(ctx)}", icon = Icons.Outlined.SystemUpdate) { AppUpdate.open(ctx) }
         }
     }
-    if (folders) HomeFoldersDialog { folders = false }
 }
 
 /** Cestino di Android: tocca per selezionare, poi ripristina o elimina per sempre. */

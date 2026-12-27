@@ -18,8 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material3.CircularProgressIndicator
-import android.widget.Toast
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -46,14 +44,10 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -93,8 +87,6 @@ fun BackupScreen(nav: Nav) {
     val photos by Library.photos.collectAsState()
     fun size(bytes: Long) = Formatter.formatFileSize(ctx, bytes)
     val copied by Server.copied.collectAsState()
-    var choosing by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
     // Si rilegge tornando nell'app (dopo le richieste di sistema)
     var tick by remember { mutableIntStateOf(0) }
     val owner = LocalLifecycleOwner.current
@@ -194,10 +186,14 @@ fun BackupScreen(nav: Nav) {
             MLSwitchRow("Foto della fotocamera", "Cartella DCIM", c.photos, icon = Icons.Outlined.Image) { v -> Backup.update { it.copy(photos = v) } }
             MLSwitchRow("Video", "DCIM e Movies", c.videos, icon = Icons.Outlined.Movie) { v -> Backup.update { it.copy(videos = v) } }
             MLNavRow(
-                "Altri album",
-                if (c.albums.isEmpty()) "Nessuno" else c.albums.map { it.trimEnd('/').substringAfterLast('/') }.sorted().joinToString(", "),
+                "Scegli le cartelle",
+                listOfNotNull(
+                    "DCIM".takeIf { c.photos || c.videos },
+                    c.albums.size.takeIf { it > 0 }?.let { if (it == 1) "1 aggiunta" else "$it aggiunte" },
+                    c.excluded.size.takeIf { it > 0 }?.let { if (it == 1) "1 esclusa" else "$it escluse" },
+                ).joinToString(" · ").ifEmpty { "Nessuna" },
                 icon = Icons.Outlined.PhotoAlbum,
-            ) { choosing = true }
+            ) { nav.push(Screen.PickBackup) }
         }
 
         MLGroup("Dove") {
@@ -206,7 +202,7 @@ fun BackupScreen(nav: Nav) {
                 if (server.ready) "${server.host}:${server.port}" else "Da impostare",
                 icon = Icons.Outlined.Dns,
             ) { nav.push(Screen.ServerSettings) }
-            MLNavRow("Cartella sul server", c.folder.ifEmpty { "/" }, icon = Icons.Outlined.Folder) { editing = true }
+            MLNavRow("Cartella sul server", c.folder.ifEmpty { "/" }, icon = Icons.Outlined.Folder) { nav.push(Screen.PickServer) }
             MLNavRow("Foto sul server", "Sfoglia il backup", icon = Icons.Outlined.PhotoLibrary) { nav.push(Screen.ServerFolder("")) }
         }
 
@@ -251,128 +247,4 @@ fun BackupScreen(nav: Nav) {
             Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall,
         )
     }
-
-    if (choosing) {
-        val albums = remember(photos) {
-            photos.orEmpty().groupBy { it.path }.filterKeys { it.isNotEmpty() }.toList().sortedByDescending { it.second.size }
-        }
-        AlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text("Altri album") },
-            text = {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    albums.forEach { (path, list) ->
-                        val on = path in c.albums
-                        val toggle = { Backup.update { it.copy(albums = if (on) it.albums - path else it.albums + path) } }
-                        Row(Modifier.fillMaxWidth().clickable(onClick = toggle), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(on, { toggle() })
-                            Column(Modifier.padding(vertical = 8.dp)) {
-                                Text(list.first().bucket)
-                                Text("$path · ${list.size}", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton({ choosing = false }) { Text("Fatto") } },
-        )
-    }
-    if (editing) {
-        val choose = { path: String ->
-            Backup.update { it.copy(folder = path) }
-            Server.follow(path)
-            editing = false
-        }
-        FolderDialog(c.folder, onDismiss = { editing = false }, onPick = choose)
-    }
-}
-
-/** Sceglie la cartella sfogliando il server; se non risponde si può scrivere il percorso. */
-@Composable
-private fun FolderDialog(start: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    val ctx = LocalContext.current
-    val server by Server.config.collectAsState()
-    val scope = rememberCoroutineScope()
-    var path by remember { mutableStateOf(start.trim('/').substringBeforeLast('/', "")) }
-    var folders by remember { mutableStateOf<List<String>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf<String?>(null) }
-    var typed by remember { mutableStateOf(start) }
-    var attempt by remember { mutableIntStateOf(0) }
-    fun child(n: String) = if (path.isEmpty()) n else "$path/$n"
-
-    LaunchedEffect(path, attempt) {
-        folders = null
-        error = null
-        if (!server.ready) {
-            error = "Il server non è impostato"
-            return@LaunchedEffect
-        }
-        withContext(Dispatchers.IO) {
-            try {
-                folders = Server.folders(path)
-            } catch (e: Exception) {
-                error = e.message ?: "Server non raggiungibile"
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Cartella sul server") },
-        text = {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                Text("/$path", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                val row = Modifier.fillMaxWidth().padding(vertical = 12.dp)
-                if (path.isNotEmpty()) Text("‹ Indietro", Modifier.clickable { path = path.substringBeforeLast('/', "") }.then(row))
-                val list = folders
-                val problem = error
-                when {
-                    problem != null -> {
-                        Text(problem, color = MaterialTheme.colorScheme.error)
-                        TextButton({ attempt++ }) { Text("Riprova") }
-                        if (path.isNotEmpty()) TextButton({ path = "" }) { Text("Vai all'inizio") }
-                        OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text("Oppure scrivi il percorso") })
-                        TextButton({ onPick(typed.trim().trim('/')) }) { Text("Usa questo percorso") }
-                    }
-                    list == null -> CircularProgressIndicator()
-                    else -> list.forEach { folder ->
-                        Row(Modifier.clickable { path = child(folder) }.then(row)) {
-                            Icon(Icons.Outlined.Folder, null)
-                            Text(folder, Modifier.padding(start = 12.dp))
-                        }
-                    }
-                }
-                if (list != null) {
-                    val new = name
-                    if (new == null) TextButton({ name = "" }) { Text("Nuova cartella") }
-                    else {
-                        OutlinedTextField(new, { name = it }, singleLine = true, label = { Text("Nome della cartella") })
-                        TextButton(
-                            enabled = new.isNotBlank() && '/' !in new,
-                            onClick = {
-                                val target = child(new.trim())
-                                scope.launch {
-                                    val failure = withContext(Dispatchers.IO) {
-                                        try {
-                                            Server.makeFolder(target)
-                                            null
-                                        } catch (e: Exception) {
-                                            e.message ?: e.javaClass.simpleName
-                                        }
-                                    }
-                                    if (failure == null) {
-                                        name = null
-                                        path = target
-                                    } else Toast.makeText(ctx, failure, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                        ) { Text("Crea") }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton({ onPick(path) }, enabled = folders != null) { Text("Scegli questa") } },
-        dismissButton = { TextButton(onDismiss) { Text("Annulla") } },
-    )
 }

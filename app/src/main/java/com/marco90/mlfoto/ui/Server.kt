@@ -1,20 +1,14 @@
 package com.marco90.mlfoto.ui
 
 import android.content.ContentValues
-import kotlinx.coroutines.delay
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.filled.CheckCircle
-import com.marco90.mlfoto.backup.Finder
-import com.marco.mltheme.MLNavRow
-import com.marco.mltheme.MLGroup
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
-import android.net.ConnectivityManager
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import android.util.LruCache
 import android.webkit.MimeTypeMap
 import android.widget.Toast
@@ -22,35 +16,49 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,115 +71,32 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import com.marco.mltheme.MLSettingsScaffold
-import com.marco90.mlfoto.backup.BackupJob
+import coil.compose.AsyncImage
+import com.marco90.mlfoto.backup.unmetered
+import com.marco90.mlfoto.data.Library
+import com.marco90.mlfoto.data.Photo
 import com.marco90.mlfoto.data.Server
-import com.marco90.mlfoto.data.ServerConfig
 import com.marco90.mlfoto.data.ServerItem
+import java.io.File
+import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
-import kotlin.math.roundToInt
-
-@Composable
-fun ServerSettingsScreen(nav: Nav) {
-    val ctx = LocalContext.current
-    val saved by Server.config.collectAsState()
-    val status by Server.status.collectAsState()
-    var host by rememberSaveable { mutableStateOf(saved.host) }
-    var port by rememberSaveable { mutableStateOf(saved.port.toString()) }
-    var user by rememberSaveable { mutableStateOf(saved.user) }
-    var password by rememberSaveable { mutableStateOf(saved.password) }
-    var tailscale by rememberSaveable { mutableStateOf(saved.tailscale) }
-    var manual by rememberSaveable { mutableStateOf(false) }
-    var found by remember { mutableStateOf(emptyList<Finder.Found>()) }
-    var searching by remember { mutableStateOf(false) }
-    var round by remember { mutableStateOf(0) }
-    val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-
-    LaunchedEffect(round) {
-        searching = true
-        found = emptyList()
-        val results = java.util.concurrent.ConcurrentHashMap<String, Finder.Found>()
-        val job = launch(Dispatchers.IO) {
-            Finder.search(ctx.applicationContext, 6235) { results[it.host] = it }
-        }
-        // L'elenco si aggiorna man mano che arrivano le risposte
-        while (job.isActive) {
-            delay(300)
-            found = results.values.sortedBy { it.name.lowercase() }
-        }
-        found = results.values.sortedBy { it.name.lowercase() }
-        searching = false
-    }
-
-    MLSettingsScaffold("Server", onBack = { nav.pop() }) {
-        MLGroup("Dispositivi trovati in rete") {
-            found.forEach { f ->
-                MLNavRow(
-                    f.name, "${f.host}:${f.port}",
-                    icon = Icons.Outlined.Dns,
-                    trailing = { if (f.host == host) Icon(Icons.Filled.CheckCircle, "Scelto", tint = MaterialTheme.colorScheme.primary) },
-                ) {
-                    // Un altro server: l'indirizzo Tailscale di prima non vale più
-                    if (f.host != host) tailscale = ""
-                    host = f.host
-                    port = f.port.toString()
-                    manual = false
-                }
-            }
-            MLNavRow(
-                if (searching) "Ricerca in corso…" else "Cerca di nuovo",
-                if (found.isEmpty() && !searching) "Nessuno: accendi l'Accesso da rete in MLFileManager sull'altro dispositivo" else null,
-                trailing = { if (searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
-            ) { if (!searching) round++ }
-        }
-
-        if (host.isNotBlank() && !manual) Text("Server scelto: $host:$port", field)
-        OutlinedTextField(user, { user = it.trim() }, field, label = { Text("Nome utente") }, singleLine = true)
-        OutlinedTextField(
-            password, { password = it }, field, label = { Text("Password") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        )
-        if (manual) {
-            OutlinedTextField(host, { host = it.trim() }, field, label = { Text("Indirizzo IP") }, singleLine = true)
-            OutlinedTextField(
-                port, { port = it.filter(Char::isDigit) }, field, label = { Text("Porta") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            )
-            OutlinedTextField(tailscale, { tailscale = it.trim() }, field, label = { Text("IP Tailscale (fuori casa, facoltativo)") }, singleLine = true)
-        }
-        Button(
-            onClick = {
-                Server.save(ServerConfig(host, port.toIntOrNull() ?: 6235, user, password, tailscale, saved.folder))
-                Server.check(force = true)
-                BackupJob.apply(ctx)
-            },
-            enabled = host.isNotBlank(),
-            modifier = field,
-        ) { Text("Salva e prova") }
-        if (status.isNotEmpty()) Text(status, field)
-        TextButton({ manual = !manual }, field) { Text(if (manual) "Nascondi i dati a mano" else "Inserisci a mano") }
-    }
-}
 
 // ---------- Anteprime ----------
 
@@ -195,13 +120,14 @@ private fun decode(file: File, maxSide: Int): Bitmap = ImageDecoder.decodeBitmap
     }
 }
 
+/** Anteprima di un file: quella del telefono se c'è già, altrimenti si scarica dal server. */
 @Composable
-private fun ServerThumb(item: ServerItem, load: Boolean, onClick: () -> Unit) {
+private fun Preview(item: ServerItem, local: Photo?, previews: Boolean, load: Boolean) {
     val ctx = LocalContext.current
     val key = "${item.path}|${item.size}"
     var bitmap by remember(key) { mutableStateOf(thumbs.get(key)) }
-    LaunchedEffect(key, load) {
-        if (bitmap != null || !item.isImage()) return@LaunchedEffect
+    LaunchedEffect(key, previews, load) {
+        if (bitmap != null || !previews || local != null || !item.isImage()) return@LaunchedEffect
         bitmap = withContext(Dispatchers.IO) {
             try {
                 val small = thumbFile(ctx, item)
@@ -218,50 +144,106 @@ private fun ServerThumb(item: ServerItem, load: Boolean, onClick: () -> Unit) {
         }
         bitmap?.let { thumbs.put(key, it) }
     }
-    Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick), Alignment.Center) {
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
         val b = bitmap
-        if (b != null) Image(b.asImageBitmap(), item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(if (item.isVideo()) Icons.Filled.PlayCircle else Icons.Outlined.Image, null)
-            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(4.dp))
+        when {
+            previews && local != null -> AsyncImage(local.uri, item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            previews && b != null -> Image(b.asImageBitmap(), item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else -> Icon(
+                when {
+                    item.isVideo() -> Icons.Outlined.Movie
+                    item.isImage() -> Icons.Outlined.Image
+                    else -> Icons.AutoMirrored.Outlined.InsertDriveFile
+                },
+                null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        if (previews && item.isVideo() && local != null) Icon(Icons.Filled.PlayCircle, null, tint = Color.White)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Spunta verde: la foto è anche sul telefono. Nuvola: solo sul server. */
 @Composable
-fun ServerScreen(nav: Nav, path: String) {
+private fun SyncMark(synced: Boolean, modifier: Modifier = Modifier) = Icon(
+    if (synced) Icons.Filled.CheckCircle else Icons.Outlined.Cloud,
+    if (synced) "Sincronizzata con il telefono" else "Solo sul server",
+    modifier.size(20.dp),
+    tint = if (synced) Color(0xFF34C759) else MaterialTheme.colorScheme.primary,
+)
+
+/** Ultimi elenchi letti, per non ripartire dal vuoto tornando indietro. */
+private val listed = HashMap<String, List<ServerItem>>()
+
+@Composable
+fun ServerScreen(nav: Nav, start: String) {
     val ctx = LocalContext.current
     val config by Server.config.collectAsState()
-    var items by remember { mutableStateOf<List<ServerItem>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val photos by Library.photos.collectAsState()
+    val phone = remember(photos) { photos.orEmpty().associateBy { Server.key(it) } }
+    val prefs = remember { ctx.getSharedPreferences("server_vista", Context.MODE_PRIVATE) }
+    var grid by remember { mutableStateOf(prefs.getBoolean("griglia", false)) }
+    var previews by remember { mutableStateOf(prefs.getBoolean("anteprime", true)) }
+    var filter by rememberSaveable { mutableStateOf(0) }
+    var path by rememberSaveable { mutableStateOf(start) }
+    val cacheKey = "${config.host}|${config.folder}|$path"
+    var items by remember(cacheKey) { mutableStateOf(listed[cacheKey]) }
+    var error by remember(cacheKey) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableStateOf(0) }
     // Sulla rete dati le anteprime si scaricano solo se lo chiedi
-    val metered = remember { ctx.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered }
-    var load by rememberSaveable { mutableStateOf(!metered) }
+    var load by rememberSaveable { mutableStateOf(unmetered(ctx)) }
 
-    LaunchedEffect(path, config, attempt) {
+    LaunchedEffect(cacheKey, attempt) {
         if (!config.ready) return@LaunchedEffect
-        items = null
         error = null
         withContext(Dispatchers.IO) {
             try {
-                items = Server.list(path)
+                val read = Server.list(path)
+                    .sortedWith(compareBy<ServerItem> { !it.isDir }.thenBy { if (it.isDir) it.name.lowercase() else "" }.thenByDescending { it.modified })
+                withContext(Dispatchers.Main) {
+                    listed[cacheKey] = read
+                    items = read
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message ?: "Server non raggiungibile"
             }
         }
     }
+    fun up() { path = path.substringBeforeLast('/', "") }
+    BackHandler(enabled = path != start) { up() }
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(if (path.isEmpty()) "Sul server" else path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            navigationIcon = { IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
-            actions = { IconButton({ nav.push(Screen.ServerSettings) }) { Icon(Icons.Outlined.Settings, "Server") } },
-        )
-        if (!load) TextButton({ load = true }) { Text("Rete dati: tocca per caricare le anteprime") }
-        val list = items
-        Box(Modifier.fillMaxSize(), Alignment.Center) {
+    fun detail(item: ServerItem) = listOfNotNull(
+        Formatter.formatFileSize(ctx, item.size),
+        item.modified.takeIf { it > 0 }?.let { DateFormat.format("d MMM yyyy", it).toString() },
+    ).joinToString(" · ")
+
+    fun open(item: ServerItem) {
+        if (item.isDir) path = item.path
+        else if (item.isImage() || item.isVideo()) nav.push(Screen.ServerFile(item))
+    }
+
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        FileBar("Sul server", { if (path != start) up() else nav.pop() }) {
+            IconButton({
+                previews = !previews
+                prefs.edit().putBoolean("anteprime", previews).apply()
+            }) { Icon(if (previews) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, if (previews) "Nascondi le anteprime" else "Mostra le anteprime") }
+            IconButton({
+                grid = !grid
+                prefs.edit().putBoolean("griglia", grid).apply()
+            }) { Icon(if (grid) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView, if (grid) "Elenco" else "Griglia") }
+            IconButton({ nav.push(Screen.ServerSettings) }) { Icon(Icons.Outlined.Settings, "Server") }
+        }
+        Crumbs(config.folder.ifEmpty { "Server" }, path) { keep -> path = path.split('/').filter { it.isNotEmpty() }.take(keep).joinToString("/") }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(filter == 0, { filter = 0 }, { Text("Tutti") })
+            FilterChip(filter == 1, { filter = 1 }, { Text("Sincronizzati") }, leadingIcon = { SyncMark(true) })
+            FilterChip(filter == 2, { filter = 2 }, { Text("Solo server") }, leadingIcon = { SyncMark(false) })
+        }
+        if (previews && !load) TextButton({ load = true }) { Text("Rete dati: tocca per scaricare le anteprime") }
+        val list = items?.filter { it.isDir || filter == 0 || (Server.key(it) in phone) == (filter == 1) }
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
             when {
                 !config.ready -> Button({ nav.push(Screen.ServerSettings) }) { Text("Imposta il server") }
                 error != null -> Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -269,24 +251,37 @@ fun ServerScreen(nav: Nav, path: String) {
                     Button({ attempt++ }) { Text("Riprova") }
                 }
                 list == null -> CircularProgressIndicator()
-                list.isEmpty() -> Text("Cartella vuota")
-                else -> LazyVerticalGrid(
+                list.isEmpty() -> Text(if (items.isNullOrEmpty()) "Cartella vuota" else "Nessun file con questo filtro")
+                grid -> LazyVerticalGrid(
                     GridCells.Fixed(3),
                     Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(8.dp),
                 ) {
                     items(list, key = { it.path }) { item ->
-                        if (item.isDir) Column(
-                            Modifier.aspectRatio(1f).clickable { nav.push(Screen.ServerFolder(item.path)) }.padding(8.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Icon(Icons.Filled.Folder, null, tint = MaterialTheme.colorScheme.primary)
-                            Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        } else ServerThumb(item, load) {
-                            if (item.isImage() || item.isVideo()) nav.push(Screen.ServerFile(item))
+                        val local = phone[Server.key(item)]
+                        Column(Modifier.clickable { open(item) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.fillMaxWidth().aspectRatio(1f), Alignment.Center) {
+                                if (item.isDir) Icon(Icons.Filled.Folder, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
+                                else {
+                                    Preview(item, local, previews, load)
+                                    SyncMark(local != null, Modifier.align(Alignment.BottomEnd).padding(4.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
+                                }
+                            }
+                            Text(item.name, maxLines = if (item.isDir) 2 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                         }
+                    }
+                }
+                else -> LazyColumn(Modifier.fillMaxSize()) {
+                    lazyItems(list, key = { it.path }) { item ->
+                        val local = phone[Server.key(item)]
+                        FileRow(
+                            item.name,
+                            if (item.isDir) item.modified.takeIf { it > 0 }?.let { DateFormat.format("d MMM yyyy", it).toString() } else detail(item),
+                            leading = { if (item.isDir) FolderIcon() else Preview(item, local, previews, load) },
+                            trailing = { if (!item.isDir) SyncMark(local != null, Modifier.padding(end = 8.dp)) },
+                        ) { open(item) }
                     }
                 }
             }

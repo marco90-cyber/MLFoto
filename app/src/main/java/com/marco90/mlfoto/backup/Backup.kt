@@ -48,6 +48,8 @@ data class BackupConfig(
     val videos: Boolean = true,
     /** Altri album scelti (percorso come "Pictures/WhatsApp/"). */
     val albums: Set<String> = emptySet(),
+    /** Cartelle della fotocamera a cui è stata tolta la spunta. */
+    val excluded: Set<String> = emptySet(),
     val mobile: String = Mobile.PHOTOS,
     val alerts: String = Alerts.DAILY,
     val lastRun: Long = 0,
@@ -91,6 +93,7 @@ object Backup {
             p.getBoolean("auto", false), p.getString("folder", null) ?: "Backup/$name",
             p.getBoolean("photos", true), p.getBoolean("videos", true),
             p.getStringSet("albums", null)?.toSet().orEmpty(),
+            p.getStringSet("excluded", null)?.toSet().orEmpty(),
             p.getString("mobile", null) ?: Mobile.PHOTOS, p.getString("alerts", null) ?: Alerts.DAILY,
             p.getLong("lastRun", 0), p.getString("lastResult", "") ?: "",
         )
@@ -102,7 +105,7 @@ object Backup {
         _config.value = c
         prefs.edit()
             .putBoolean("auto", c.auto).putString("folder", c.folder).putBoolean("photos", c.photos)
-            .putBoolean("videos", c.videos).putStringSet("albums", c.albums).putString("mobile", c.mobile)
+            .putBoolean("videos", c.videos).putStringSet("albums", c.albums).putStringSet("excluded", c.excluded).putString("mobile", c.mobile)
             .putString("alerts", c.alerts).putLong("lastRun", c.lastRun).putString("lastResult", c.lastResult)
             .apply()
     }
@@ -164,12 +167,15 @@ object Backup {
 
     private fun key(p: Photo) = "${relative(p)}|${p.size}|${p.modified}"
 
-    private fun wanted(c: BackupConfig, p: Photo): Boolean {
-        if (p.path in c.albums) return true
-        if (p.path.trim('/').substringAfterLast('/').equals("Screenshots", ignoreCase = true)) return false
-        return if (p.video) c.videos && (p.path.startsWith("DCIM/") || p.path.startsWith("Movies/"))
-        else c.photos && p.path.startsWith("DCIM/")
+    /** true se la cartella viene salvata da sola grazie a "Foto della fotocamera" o "Video". */
+    fun automatic(c: BackupConfig, path: String, video: Boolean): Boolean {
+        if (path.trim('/').substringAfterLast('/').equals("Screenshots", ignoreCase = true)) return false
+        return if (video) c.videos && (path.startsWith("DCIM/") || path.startsWith("Movies/"))
+        else c.photos && path.startsWith("DCIM/")
     }
+
+    private fun wanted(c: BackupConfig, p: Photo) =
+        p.path in c.albums || (p.path !in c.excluded && automatic(c, p.path, p.video))
 
     private fun allowedOnMobile(c: BackupConfig, p: Photo) = when (c.mobile) {
         Mobile.ALL -> true
