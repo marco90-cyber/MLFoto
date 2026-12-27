@@ -1,5 +1,6 @@
 package com.marco90.mlfoto.ui
 
+import android.os.Build
 import android.app.Activity
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -212,7 +213,12 @@ fun EditorScreen(nav: Nav, id: Long) {
         if (confirm && photo != null) AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Sovrascrivere l'originale?") },
-            text = { Text("La foto di prima non si potrà recuperare. Gli effetti HDR e \"foto in movimento\" si perdono.") },
+            text = {
+                Text(
+                    "La foto di prima non si potrà recuperare. La \"foto in movimento\" si perde." +
+                        if (Build.VERSION.SDK_INT < 34 || edit.filter == 20) " Si perde anche la luminosità HDR." else ""
+                )
+            },
             confirmButton = {
                 TextButton({
                     confirm = false

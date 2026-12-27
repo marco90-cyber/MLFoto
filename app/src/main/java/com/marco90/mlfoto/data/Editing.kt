@@ -1,5 +1,11 @@
 package com.marco90.mlfoto.data
 
+import android.graphics.ColorSpace
+import android.graphics.Gainmap
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.os.Build
+import androidx.annotation.RequiresApi
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import java.io.File
@@ -52,6 +58,8 @@ data class Edit(
 )
 
 object Editing {
+    private const val NEGATIVE = 20
+
     /** La foto, già dritta, con il lato lungo ridotto a [maxSide]. */
     fun load(ctx: Context, p: Photo, maxSide: Int): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, p.uri)) { d, info, _ ->
@@ -163,7 +171,8 @@ object Editing {
         val y = (crop.top * src.height).roundToInt().coerceIn(0, src.height - 1)
         val w = ((crop.right - crop.left) * src.width).roundToInt().coerceIn(1, src.width - x)
         val h = ((crop.bottom - crop.top) * src.height).roundToInt().coerceIn(1, src.height - y)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        // Stesso spazio colore dell'originale (le foto della fotocamera sono spesso Display P3)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888, true, src.colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB))
         val canvas = Canvas(out)
         if (p.mime.lowercase() == "image/jpeg") canvas.drawColor(android.graphics.Color.WHITE)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
@@ -197,7 +206,55 @@ object Editing {
             }
             canvas.drawPath(path, pen)
         }
+        // Con il negativo la mappa farebbe brillare le zone sbagliate
+        if (Build.VERSION.SDK_INT >= 34 && e.filter != NEGATIVE) keepHdr(src, out, e, x, y)
         return out
+    }
+
+    /**
+     * La mappa di luminosità delle foto Ultra HDR passa alla copia: Android la ritaglia e la ruota
+     * insieme alla foto, qui si toglie solo la brillantezza sotto i tratti disegnati.
+     */
+    @RequiresApi(34)
+    private fun keepHdr(src: Bitmap, out: Bitmap, e: Edit, x: Int, y: Int) {
+        if (!src.hasGainmap()) return
+        val map = Bitmap.createBitmap(src, x, y, out.width, out.height).gainmap ?: return
+        if (e.lines.isEmpty()) {
+            out.gainmap = map
+            return
+        }
+        val old = map.gainmapContents
+        val contents = old.copy(old.config ?: Bitmap.Config.ARGB_8888, true) ?: return
+        val canvas = Canvas(contents)
+        canvas.scale(contents.width / out.width.toFloat(), contents.height / out.height.toFloat())
+        val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            // Nero (o trasparente nelle mappe a un solo canale) = nessuna spinta HDR
+            color = android.graphics.Color.BLACK
+            if (contents.config == Bitmap.Config.ALPHA_8) xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        }
+        e.lines.forEach { line ->
+            pen.strokeWidth = line.width * minOf(src.width, src.height)
+            val path = Path()
+            line.points.forEachIndexed { i, (px, py) ->
+                val cx = px * src.width - x
+                val cy = py * src.height - y
+                if (i == 0) path.moveTo(cx, cy)
+                path.lineTo(cx, cy)
+            }
+            canvas.drawPath(path, pen)
+        }
+        out.gainmap = Gainmap(contents).also { g ->
+            map.ratioMin.let { g.setRatioMin(it[0], it[1], it[2]) }
+            map.ratioMax.let { g.setRatioMax(it[0], it[1], it[2]) }
+            map.gamma.let { g.setGamma(it[0], it[1], it[2]) }
+            map.epsilonSdr.let { g.setEpsilonSdr(it[0], it[1], it[2]) }
+            map.epsilonHdr.let { g.setEpsilonHdr(it[0], it[1], it[2]) }
+            g.minDisplayRatioForHdrTransition = map.minDisplayRatioForHdrTransition
+            g.displayRatioForFullHdr = map.displayRatioForFullHdr
+        }
     }
 
     /** Salva una copia in DCIM/MLFoto (l'originale non si tocca; DCIM entra nel backup). */
