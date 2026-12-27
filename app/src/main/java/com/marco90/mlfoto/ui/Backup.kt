@@ -1,5 +1,7 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import android.Manifest
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.ui.text.style.TextAlign
@@ -121,40 +123,52 @@ fun BackupScreen(nav: Nav) {
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
         ) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    when {
-                        !server.ready -> Icons.Outlined.CloudOff
-                        running -> Icons.Outlined.CloudUpload
-                        done -> Icons.Outlined.CloudDone
-                        else -> Icons.Outlined.CloudQueue
-                    },
-                    null, Modifier.size(56.dp),
-                )
-                Text(
-                    when {
-                        !server.ready -> "Collega il tuo server"
-                        checking -> "Controllo il server"
-                        running -> "Sincronizzazione"
-                        left == null -> "Controllo…"
-                        left == 0 -> "Backup completato"
-                        left == 1 -> "1 file da sincronizzare"
-                        else -> "$left file da sincronizzare"
-                    },
-                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center,
-                )
-                Text(
-                    when {
-                        !server.ready -> "Scegli il dispositivo e scrivi utente e password"
-                        running && p != null -> "${p.files + 1} di ${p.totalFiles} · ${size(p.bytes)} di ${size(p.totalBytes)}\n${p.name}"
-                        checking -> "Guardo cosa c'è già, per non ricopiarlo"
-                        running -> "Preparazione…"
-                        c.lastRun == 0L -> "Mai eseguito"
-                        else -> "Ultimo: " + DateFormat.format("d MMM, HH:mm", c.lastRun) + "\n" + c.lastResult
-                    },
-                    Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                )
-                if (running && p != null) LinearProgressIndicator({ p.percent / 100f }, Modifier.fillMaxWidth().padding(top = 16.dp))
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
+                        Icon(
+                            when {
+                                !server.ready -> Icons.Outlined.CloudOff
+                                running -> Icons.Outlined.CloudUpload
+                                done -> Icons.Outlined.CloudDone
+                                else -> Icons.Outlined.CloudQueue
+                            },
+                            null, Modifier.padding(12.dp).size(28.dp),
+                            tint = if (done) Color(0xFF34C759) else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                        Text(
+                            when {
+                                !server.ready -> "Collega il tuo server"
+                                checking -> "Controllo il server"
+                                running -> "Sincronizzazione"
+                                left == null -> "Controllo…"
+                                left == 0 -> "Backup completato"
+                                left == 1 -> "1 file da sincronizzare"
+                                else -> "$left file da sincronizzare"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Text(
+                            when {
+                                !server.ready -> "Scegli il dispositivo e scrivi utente e password"
+                                running && p != null -> "${p.files + 1} di ${p.totalFiles} · ${size(p.bytes)} di ${size(p.totalBytes)}"
+                                checking -> "Guardo cosa c'è già, per non ricopiarlo"
+                                running -> "Preparazione…"
+                                c.lastRun == 0L -> "Mai eseguito"
+                                else -> "Ultimo: " + DateFormat.format("d MMM, HH:mm", c.lastRun)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                if (running && p != null) {
+                    LinearProgressIndicator({ p.percent / 100f }, Modifier.fillMaxWidth().padding(top = 16.dp))
+                    Text(p.name, maxLines = 1, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                } else if (server.ready && !running && c.lastResult.isNotEmpty()) {
+                    Text(c.lastResult, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
+                }
                 Button(
                     onClick = {
                         when {
@@ -163,7 +177,7 @@ fun BackupScreen(nav: Nav) {
                             else -> run()
                         }
                     },
-                    modifier = Modifier.padding(top = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                 ) {
                     Text(if (!server.ready) "Imposta il server" else if (running) "Ferma" else "Sincronizza")
                 }
@@ -183,9 +197,6 @@ fun BackupScreen(nav: Nav) {
                     if (on) run()
                 }
             }
-        }
-
-        MLGroup {
             DeleteOnServerRow()
         }
 

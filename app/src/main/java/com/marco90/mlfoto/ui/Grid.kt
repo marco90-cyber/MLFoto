@@ -1,5 +1,13 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.runtime.produceState
+import com.marco90.mlfoto.backup.Backup
+import com.marco90.mlfoto.data.Places
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.app.Activity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -220,7 +228,11 @@ fun Thumb(p: Photo, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> 
                 .clip(RoundedCornerShape(if (selected) 14.dp else 0.dp)),
         )
         if (p.video) {
-            Icon(Icons.Filled.PlayCircle, "Video", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp))
+            Row(Modifier.align(Alignment.TopEnd).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                val s = p.duration / 1000
+                if (s > 0) Text("%d:%02d".format(s / 60, s % 60), color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(end = 3.dp))
+                Icon(Icons.Filled.PlayCircle, "Video", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
         }
         if (onServer) {
             Icon(Icons.Filled.CloudDone, "Sul server", tint = Color.White, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(16.dp))
@@ -247,6 +259,7 @@ fun PhotoGrid(
     onRemove: ((Set<Long>) -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     header: (@Composable () -> Unit)? = null,
+    emptyContent: (@Composable () -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("vista", Context.MODE_PRIVATE) }
@@ -269,6 +282,8 @@ fun PhotoGrid(
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
     val list = photos.orEmpty()
+    // Il luogo più frequente di ogni giorno, sotto la data
+    val places by Places.places.collectAsState()
     val onServer by Server.copied.collectAsState()
     val month = level == 2
     val days = remember(list, byDay, month) { sections(list, byDay, month) }
@@ -317,6 +332,7 @@ fun PhotoGrid(
         header?.invoke()
         when {
             photos == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            list.isEmpty() && emptyContent != null -> emptyContent()
             list.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text(empty) }
             else -> Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
                 state = grid,
@@ -419,7 +435,13 @@ fun PhotoGrid(
                     if (day != null) item(key = "d$day", span = { GridItemSpan(maxLineSpan) }) {
                         val all = group.all { it.id in selected }
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (month) monthTitle(day) else dayTitle(day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (month) monthTitle(day) else dayTitle(day), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                val city = if (month) null else remember(group, places) {
+                                    group.mapNotNull { places[it.id]?.city?.ifBlank { null } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+                                }
+                                if (city != null) Text(city, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             IconButton({
                                 val ids = group.map { it.id }
                                 selected = if (all) selected - ids.toSet() else selected + ids
@@ -488,7 +510,7 @@ fun TimelineScreen(nav: Nav) {
     PhotoGrid(
         nav, "MLFoto", photos,
         actions = {
-            IconButton({ nav.push(Screen.Cloud) }) { Icon(Icons.Outlined.CloudUpload, "Spazio e backup") }
+            BackupStatusButton(nav)
             IconButton({ nav.push(Screen.Settings) }) { Icon(Icons.Outlined.Settings, "Impostazioni") }
         },
     )
@@ -538,5 +560,30 @@ private fun BoxScope.FastScroller(grid: LazyGridState, list: List<Photo>) {
                     }
             )
         }
+    }
+}
+
+/** La nuvoletta in alto dice a che punto è il backup. */
+@Composable
+private fun BackupStatusButton(nav: Nav) {
+    val server by Server.config.collectAsState()
+    val copied by Server.copied.collectAsState()
+    val config by Backup.config.collectAsState()
+    val running by Backup.running.collectAsState()
+    val photos by Library.photos.collectAsState()
+    val pending by produceState<Int?>(null, photos, copied, config, running) {
+        value = photos?.let { list -> withContext(Dispatchers.IO) { Backup.pending(list, copied) } }
+    }
+    IconButton({ nav.push(Screen.Cloud) }) {
+        Icon(
+            when {
+                !server.ready -> Icons.Outlined.CloudOff
+                running -> Icons.Outlined.CloudSync
+                pending == 0 -> Icons.Outlined.CloudDone
+                else -> Icons.Outlined.CloudUpload
+            },
+            "Spazio e backup",
+            tint = if (server.ready && !running && pending == 0) Color(0xFF34C759) else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

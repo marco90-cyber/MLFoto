@@ -1,5 +1,11 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -24,8 +30,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -177,17 +181,7 @@ private fun Page(nav: Nav, current: Screen) {
 private fun Home(nav: Nav) {
     BackHandler(enabled = nav.tab != 0) { nav.tab = 0 }
     Scaffold(
-        bottomBar = {
-            NavigationBar {
-                listOf(
-                    "Foto" to Icons.Outlined.PhotoLibrary,
-                    "Raccolte" to Icons.Outlined.PhotoAlbum,
-                    "Cerca" to Icons.Outlined.Search,
-                ).forEachIndexed { i, (label, icon) ->
-                    NavigationBarItem(selected = nav.tab == i, onClick = { nav.tab = i }, icon = { Icon(icon, null) }, label = { Text(label) })
-                }
-            }
-        }
+        bottomBar = { FloatingBar(nav) }
     ) { pad ->
         val inside = Modifier.fillMaxSize().padding(bottom = pad.calculateBottomPadding())
         Surface(inside) {
@@ -196,6 +190,40 @@ private fun Home(nav: Nav) {
                 1 -> AlbumsScreen(nav)
                 else -> SearchScreen(nav)
             }
+        }
+    }
+}
+
+@Composable
+private fun FloatingBar(nav: Nav) {
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) {
+            Row(Modifier.padding(6.dp)) {
+                Tab("Foto", Icons.Outlined.PhotoLibrary, nav.tab == 0) { nav.tab = 0 }
+                Tab("Raccolte", Icons.Outlined.PhotoAlbum, nav.tab == 1) { nav.tab = 1 }
+            }
+        }
+        Surface(
+            onClick = { nav.tab = 2 },
+            shape = CircleShape,
+            color = if (nav.tab == 2) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 3.dp,
+        ) {
+            Icon(Icons.Outlined.Search, "Cerca", Modifier.padding(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun Tab(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null)
+            Text(label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
         }
     }
 }

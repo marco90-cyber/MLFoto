@@ -1,5 +1,17 @@
 package com.marco90.mlfoto.ui
 
+import android.content.Context
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.Brush
+import androidx.exifinterface.media.ExifInterface
+import kotlin.math.roundToInt
 import android.content.Intent
 import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
@@ -279,23 +291,37 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
             }
         }
         if (still && (bars || info.value > 0f)) {
-            Row(Modifier.fillMaxWidth().background(Color(0x88000000)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+            val places by Places.places.collectAsState()
+            val at = remember(current.id) { Instant.ofEpochMilli(current.date).atZone(ZoneId.systemDefault()) }
+            Row(
+                Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xB0000000), Color.Transparent)))
+                    .statusBarsPadding().padding(bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 IconButton({ close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Color.White) }
-                Box(Modifier.weight(1f))
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(at.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ITALY)), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        listOfNotNull(at.format(DateTimeFormatter.ofPattern("HH:mm")), places[current.id]?.city?.ifBlank { null }).joinToString(" · "),
+                        color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                IconButton({ addToAlbum = true }) { Icon(Icons.Outlined.PlaylistAdd, "Aggiungi a un album", tint = Color.White) }
                 IconButton({ showInfo(!infoShown) }) { Icon(Icons.Outlined.Info, "Informazioni", tint = Color.White) }
             }
         }
         if (plain) {
             // Per i video i comandi del lettore stanno in basso: la barra sale
             Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = if (current.video) 96.dp else 0.dp)
-                    .fillMaxWidth().background(Color(0x88000000)).navigationBarsPadding(),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB0000000))))
+                    .navigationBarsPadding().padding(top = 16.dp, bottom = if (current.video) 96.dp else 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 Action(Icons.Outlined.Share, "Condividi") { share(ctx, listOf(current)) }
                 if (!current.video) Action(Icons.Outlined.Edit, "Modifica") { nav.push(Screen.Editor(current.id)) }
-                Action(Icons.Outlined.PlaylistAdd, "Album") { addToAlbum = true }
-                Action(Icons.Outlined.Delete, "Elimina") { media.trash(listOf(current)) }
+                Action(Icons.Outlined.Info, "Info") { showInfo(true) }
+                Action(Icons.Outlined.Delete, "Cestino") { media.trash(listOf(current)) }
             }
         }
         if (info.value > 0f) {
@@ -378,22 +404,83 @@ private fun Info(p: Photo) {
     val server by Server.config.collectAsState()
     val onServer by Server.copied.collectAsState()
     val date = Instant.ofEpochMilli(p.date).atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ITALY))
-    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(date.replaceFirstChar { it.uppercase() })
-        Text(p.name)
-        Text("${Formatter.formatFileSize(ctx, p.size)} · ${p.width}×${p.height}")
-        if (server.ready) Text(if (Server.key(p) in onServer) "Salvata sul server" else "Non ancora sul server")
-        Text(p.path)
-        if (place != null) {
-            Text(place.name.ifBlank { String.format(Locale.US, "%.5f, %.5f", place.lat, place.lon) })
-            TextButton(onClick = {
-                try {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${place.lat},${place.lon}?q=${place.lat},${place.lon}")))
-                } catch (_: Exception) {
-                }
-            }) { Text("Apri nella mappa") }
+    val camera by produceState<Pair<String, String>?>(null, p.id) { value = withContext(Dispatchers.IO) { shotData(ctx, p) } }
+    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Text(
+            date.format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy · HH:mm", Locale.ITALY)).replaceFirstChar { it.uppercase() },
+            Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            "Dettagli", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        )
+        val megapixel = p.width.toLong() * p.height / 1_000_000.0
+        Detail(
+            if (p.video) Icons.Outlined.Videocam else Icons.Outlined.Image, p.name,
+            listOfNotNull(
+                if (!p.video && megapixel >= 0.1) String.format(Locale.ITALY, "%.1f MP", megapixel) else null,
+                "${p.width} × ${p.height}", Formatter.formatFileSize(ctx, p.size),
+            ).joinToString(" · "),
+        )
+        camera?.let { Detail(Icons.Outlined.CameraAlt, it.first, it.second) }
+        if (place != null) Detail(
+            Icons.Outlined.LocationOn,
+            place.name.ifBlank { String.format(Locale.US, "%.5f, %.5f", place.lat, place.lon) },
+            "Tocca per aprire la mappa",
+        ) {
+            try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${place.lat},${place.lon}?q=${place.lat},${place.lon}")))
+            } catch (_: Exception) {
+            }
         }
+        Detail(Icons.Outlined.Folder, p.bucket, p.path)
+        if (server.ready) {
+            val done = Server.key(p) in onServer
+            Detail(
+                if (done) Icons.Outlined.CloudDone else Icons.Outlined.CloudQueue,
+                if (done) "Salvata sul server" else "Non ancora sul server", null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Detail(icon: ImageVector, title: String, text: String?, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(start = 20.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (text != null) Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Fotocamera e dati dello scatto, se la foto li contiene. */
+private fun shotData(ctx: Context, p: Photo): Pair<String, String>? {
+    if (p.video) return null
+    return try {
+        ctx.contentResolver.openInputStream(p.uri)?.use { input ->
+            val e = ExifInterface(input)
+            val make = e.getAttribute(ExifInterface.TAG_MAKE)?.trim().orEmpty()
+            val model = e.getAttribute(ExifInterface.TAG_MODEL)?.trim().orEmpty()
+            val name = if (model.startsWith(make, ignoreCase = true)) model else "$make $model".trim()
+            if (name.isEmpty()) return@use null
+            val f = e.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0)
+            val time = e.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0)
+            val focal = e.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0)
+            val iso = e.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
+            name to listOfNotNull(
+                if (f > 0) "ƒ/" + String.format(Locale.US, "%.1f", f) else null,
+                if (time > 0) (if (time < 1) "1/${(1 / time).roundToInt()} s" else String.format(Locale.US, "%.1f s", time)) else null,
+                if (focal > 0) String.format(Locale.US, "%.1f mm", focal) else null,
+                iso?.let { "ISO $it" },
+            ).joinToString(" · ")
+        }
+    } catch (_: Exception) {
+        null
     }
 }
 

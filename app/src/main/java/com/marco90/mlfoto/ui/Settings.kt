@@ -1,5 +1,11 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -53,16 +59,29 @@ fun SettingsScreen(nav: Nav) {
     val backup by Backup.config.collectAsState()
     val running by Backup.running.collectAsState()
     MLSettingsScaffold("Impostazioni", onBack = { nav.pop() }) {
-        MLGroup("Backup") {
-            MLNavRow(
-                "Backup delle foto",
-                when {
-                    running -> "In corso…"
-                    backup.auto -> "Automatico acceso"
-                    else -> "Automatico spento"
-                },
-                icon = Icons.Outlined.CloudUpload,
-            ) { nav.push(Screen.Backup) }
+        // Riquadro del backup in evidenza
+        Surface(
+            onClick = { nav.push(Screen.Backup) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+        ) {
+            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.CloudUpload, null)
+                Column(Modifier.padding(start = 16.dp)) {
+                    Text("Backup delle foto", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when {
+                            running -> "In corso…"
+                            backup.auto -> "Automatico acceso"
+                            else -> "Automatico spento"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+        MLGroup("Server") {
             DeleteOnServerRow()
         }
         MLGroup("Libreria") {

@@ -1,5 +1,20 @@
 package com.marco90.mlfoto.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import coil.compose.AsyncImage
+import com.marco90.mlfoto.data.Photo
+import com.marco90.mlfoto.data.Place
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,13 +77,11 @@ fun SearchScreen(nav: Nav) {
             }
         }
     }
-    val cities = remember(places) {
-        places.values.map { it.city }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
-            .entries.sortedByDescending { it.value }.take(20).map { it.key }
-    }
-
     PhotoGrid(
         nav, "Cerca", results,
+        emptyContent = if (text.isBlank() && from < 0) ({
+            Explore(nav, photos.orEmpty(), places) { text = it }
+        }) else null,
         empty = if (text.isBlank() && from < 0) "Cerca per luogo, data o nome" else "Nessun risultato",
         header = {
             Column(Modifier.fillMaxWidth()) {
@@ -88,7 +101,6 @@ fun SearchScreen(nav: Nav) {
                     } else {
                         AssistChip(onClick = { picking = true }, label = { Text("Date") }, leadingIcon = { Icon(Icons.Outlined.DateRange, null) })
                     }
-                    cities.forEach { c -> AssistChip(onClick = { text = c }, label = { Text(c) }) }
                 }
                 if (indexing) {
                     Text("Sto leggendo i luoghi delle foto…", Modifier.padding(horizontal = 16.dp))
@@ -118,5 +130,53 @@ fun SearchScreen(nav: Nav) {
         ) {
             DateRangePicker(state, Modifier.weight(1f))
         }
+    }
+}
+
+/** Prima di scrivere: luoghi e categorie con l'anteprima, come in Google Foto. */
+@Composable
+private fun Explore(nav: Nav, photos: List<Photo>, places: kotlin.collections.Map<Long, Place>, onPlace: (String) -> Unit) {
+    val cities = remember(photos, places) {
+        photos.filter { !places[it.id]?.city.isNullOrBlank() }.groupBy { places.getValue(it.id).city }
+            .entries.sortedByDescending { it.value.size }.take(20).map { Triple(it.key, it.value.size, it.value.first()) }
+    }
+    val categories = remember(photos) {
+        val month = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        listOf(
+            "Video" to photos.filter { it.video },
+            "Screenshot" to photos.filter { it.path.trim('/').substringAfterLast('/').equals("Screenshots", ignoreCase = true) },
+            "Ultimi 30 giorni" to photos.filter { it.date >= month },
+            "Panorami" to photos.filter { !it.video && it.height > 0 && it.width >= it.height * 2 },
+        ).filter { it.second.isNotEmpty() }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+        if (cities.isNotEmpty()) {
+            Text("Luoghi", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                cities.forEach { (city, count, cover) -> Tile(city, count, cover, Modifier.width(120.dp)) { onPlace(city) } }
+            }
+        }
+        Text("Categorie", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+        categories.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { (name, list) ->
+                    Tile(name, list.size, list.first(), Modifier.weight(1f)) { nav.push(Screen.Selection(name, list.map { it.id })) }
+                }
+                if (row.size == 1) Box(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(title: String, count: Int, cover: Photo, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.clickable(onClick = onClick)) {
+        AsyncImage(
+            cover.uri, title, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        )
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+        Text("$count", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
