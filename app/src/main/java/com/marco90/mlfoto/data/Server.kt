@@ -298,6 +298,20 @@ object Server {
     private fun remote(path: String) =
         "/" + listOf(_config.value.folder.trim('/'), path.trim('/')).filter { it.isNotEmpty() }.joinToString("/")
 
+    /**
+     * Chiede al server di analizzare le foto di [folder] e scarica in [into] quello che ha già visto.
+     * Restituisce quante foto mancano, o null se il server non lo sa fare. Bloccante.
+     */
+    fun analysis(folder: String, into: File): Int? = use { f ->
+        val path = "/" + folder.trim('/')
+        if (f.sendCommand("SITE", "INDEX $path") != 200) return@use null
+        val left = f.replyString.trim().substringAfter(' ').trim().toIntOrNull() ?: 0
+        val part = File(into.path + ".part")
+        val ok = FileOutputStream(part).use { f.retrieveFile("${path.trimEnd('/')}/.mlindex.txt", it) }
+        if (!ok || !part.renameTo(into)) part.delete()
+        left
+    }
+
     /** Il contenuto di una cartella del backup ([path] relativo alla cartella del backup). */
     fun list(path: String): List<ServerItem> = use { f ->
         val files = f.listFiles(remote(path))

@@ -1,5 +1,7 @@
 package com.marco90.mlfoto.ui
 
+import com.marco90.mlfoto.data.Server
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import com.marco90.mlfoto.data.Texts
 import androidx.compose.foundation.background
@@ -62,7 +64,12 @@ fun SearchScreen(nav: Nav) {
     val texts by Texts.texts.collectAsState()
     val reading by Texts.left.collectAsState()
     val things by Texts.things.collectAsState()
-    LaunchedEffect(photos) { photos?.let { Texts.index(it) } }
+    val problem by Texts.problem.collectAsState()
+    val server by Server.config.collectAsState()
+    LaunchedEffect(photos, server) {
+        val list = photos ?: return@LaunchedEffect
+        while (Texts.update(list)) delay(20_000)
+    }
     var text by rememberSaveable { mutableStateOf("") }
     // Intervallo di date come giorni (epochDay); -1 = nessun filtro
     var from by rememberSaveable { mutableStateOf(-1L) }
@@ -108,8 +115,9 @@ fun SearchScreen(nav: Nav) {
                         AssistChip(onClick = { picking = true }, label = { Text("Date") }, leadingIcon = { Icon(Icons.Outlined.DateRange, null) })
                     }
                 }
-                if (reading > 0) Text(
-                    "Guardo cosa c'è nelle foto: ne restano $reading", Modifier.padding(horizontal = 16.dp),
+                if (reading > 0 || problem.isNotEmpty()) Text(
+                    problem.ifEmpty { (if (server.ready) "Il server sta analizzando le foto" else "Guardo cosa c'è nelle foto") + ": ne restano $reading" },
+                    Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (indexing) {

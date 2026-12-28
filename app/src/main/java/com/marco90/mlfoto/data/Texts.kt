@@ -1,5 +1,8 @@
 package com.marco90.mlfoto.data
 
+import com.marco90.mlfoto.backup.Backup
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
@@ -39,6 +42,64 @@ object Texts {
     private val _left = MutableStateFlow(0)
     val left: StateFlow<Int> = _left
 
+    /** Avviso sull'analisi fatta dal server ("" = tutto bene). */
+    private val _problem = MutableStateFlow("")
+    val problem: StateFlow<String> = _problem
+
+    private val serverFile get() = File(app.filesDir, "indice_server.txt")
+
+    /**
+     * Con un server impostato l'analisi la fa lui e qui si scaricano solo i risultati;
+     * senza server si fa sul telefono. true = conviene richiedere tra poco.
+     */
+    suspend fun update(photos: List<Photo>): Boolean {
+        if (!Server.config.value.ready) {
+            _problem.value = ""
+            index(photos)
+            return false
+        }
+        synchronized(this) { job?.cancel() }
+        return withContext(Dispatchers.IO) {
+            showServer()
+            try {
+                val left = Server.analysis(Backup.config.value.folder, serverFile)
+                if (left == null) {
+                    _problem.value = "Per la ricerca aggiorna MLFileManager sul server"
+                    _left.value = 0
+                    false
+                } else {
+                    _problem.value = ""
+                    _left.value = left
+                    showServer()
+                    left > 0
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _problem.value = "Server non raggiungibile: cerco tra i risultati già scaricati"
+                _left.value = 0
+                false
+            }
+        }
+    }
+
+    private fun showServer() {
+        val words = HashMap<String, String>()
+        val seen = HashMap<String, String>()
+        try {
+            if (serverFile.exists()) serverFile.forEachLine {
+                val parts = it.split('\t')
+                if (parts.size >= 2) {
+                    seen[parts[0]] = parts[1]
+                    words[parts[0]] = parts.getOrElse(2) { "" }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        _texts.value = words
+        _things.value = seen
+    }
+
     fun key(p: Photo) = "${p.name}|${p.size}"
 
     fun init(ctx: Context) {
@@ -64,7 +125,7 @@ object Texts {
 
     /** Guarda le foto non ancora viste, dalla più recente; riprende da dove era rimasto. */
     @Synchronized
-    fun index(photos: List<Photo>) {
+    private fun index(photos: List<Photo>) {
         if (job?.isActive == true) return
         job = scope.launch {
             val words = read(file)
