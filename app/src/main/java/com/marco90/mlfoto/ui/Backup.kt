@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import android.annotation.SuppressLint
+import android.widget.Toast
+import androidx.compose.material.icons.outlined.SdCard
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -233,6 +235,44 @@ fun BackupScreen(nav: Nav) {
                 if (server.ready) "${server.host}:${server.port}" else "Da impostare",
                 icon = Icons.Outlined.Dns,
             ) { nav.push(Screen.ServerSettings) }
+            // Stessa cartella, ma dentro la microSD del server
+            val onSd = c.sd.isNotEmpty() && c.folder.startsWith("${c.sd}/")
+            var asking by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            MLSwitchRow(
+                "Usa la microSD del server",
+                when {
+                    asking -> "Controllo il server…"
+                    onSd -> "Il backup va sulla scheda ${c.sd}"
+                    else -> "Il backup va nella cartella scelta qui sotto"
+                },
+                onSd, icon = Icons.Outlined.SdCard,
+            ) { on ->
+                fun use(folder: String, sd: String) {
+                    Backup.update { it.copy(folder = folder, sd = sd) }
+                    Server.follow(folder)
+                }
+                when {
+                    asking -> {}
+                    running -> Toast.makeText(ctx, "Aspetta la fine del backup", Toast.LENGTH_SHORT).show()
+                    !server.ready -> nav.push(Screen.ServerSettings)
+                    !on -> use(c.folder.removePrefix("${c.sd}/"), "")
+                    else -> {
+                        asking = true
+                        scope.launch {
+                            try {
+                                val name = withContext(Dispatchers.IO) { Server.sdCard() }
+                                val folder = Backup.config.value.folder.trim('/')
+                                use(if (folder.startsWith("$name/")) folder else "$name/${folder.ifEmpty { "Backup" }}", name)
+                            } catch (e: java.io.IOException) {
+                                Toast.makeText(ctx, e.message ?: "Server non raggiungibile", Toast.LENGTH_LONG).show()
+                            } finally {
+                                asking = false
+                            }
+                        }
+                    }
+                }
+            }
             MLNavRow("Cartella sul server", c.folder.ifEmpty { "/" }, icon = Icons.Outlined.Folder) { nav.push(Screen.PickServer) }
             MLNavRow("Foto sul server", "Sfoglia il backup", icon = Icons.Outlined.PhotoLibrary) { nav.push(Screen.ServerFolder("")) }
         }

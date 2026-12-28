@@ -54,6 +54,8 @@ data class BackupConfig(
     val alerts: String = Alerts.EACH,
     val lastRun: Long = 0,
     val lastResult: String = "",
+    /** Nome della cartella della microSD del server, se si usa quella. */
+    val sd: String = "",
 )
 
 object Upload {
@@ -125,7 +127,7 @@ object Backup {
             p.getStringSet("albums", null)?.toSet().orEmpty(),
             p.getStringSet("excluded", null)?.toSet().orEmpty(),
             p.getString("mobile", null) ?: Mobile.PHOTOS, p.getString("alerts", null) ?: Alerts.EACH,
-            p.getLong("lastRun", 0), p.getString("lastResult", "") ?: "",
+            p.getLong("lastRun", 0), p.getString("lastResult", "") ?: "", p.getString("sd", "") ?: "",
         )
     }
 
@@ -136,7 +138,7 @@ object Backup {
         prefs.edit()
             .putBoolean("auto", c.auto).putString("folder", c.folder).putBoolean("photos", c.photos)
             .putBoolean("videos", c.videos).putStringSet("albums", c.albums).putStringSet("excluded", c.excluded).putString("mobile", c.mobile)
-            .putString("alerts", c.alerts).putLong("lastRun", c.lastRun).putString("lastResult", c.lastResult)
+            .putString("alerts", c.alerts).putLong("lastRun", c.lastRun).putString("lastResult", c.lastResult).putString("sd", c.sd)
             .apply()
     }
 

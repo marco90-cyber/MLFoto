@@ -232,9 +232,23 @@ object Server {
         n[0] to n[1]
     }
 
+    /** Il nome della cartella della microSD del server. Bloccante. */
+    fun sdCard(): String = use { f ->
+        val code = f.sendCommand("SITE", "SDCARD")
+        val name = f.replyString.trim().substringAfter(' ', "").trim()
+        when {
+            code == 200 && name.isNotEmpty() -> name
+            code == 550 -> throw IOException("Il server non ha una microSD")
+            else -> throw IOException("Aggiorna MlServer sul server")
+        }
+    }
+
     /** La cartella sfogliata e controllata segue quella del backup. */
     fun follow(backupFolder: String) {
-        val root = if (backupFolder == "Backup" || backupFolder.startsWith("Backup/")) "Backup" else backupFolder
+        // "Backup/…" nella memoria principale oppure "<scheda SD>/Backup/…"
+        val parts = backupFolder.split('/')
+        val at = parts.indexOf("Backup")
+        val root = if (at == 0 || at == 1) parts.take(at + 1).joinToString("/") else backupFolder
         val c = _config.value
         if (root == c.folder) return
         checking?.cancel()
