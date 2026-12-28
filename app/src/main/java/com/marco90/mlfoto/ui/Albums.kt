@@ -1,5 +1,12 @@
 package com.marco90.mlfoto.ui
 
+import com.marco90.mlfoto.data.searchPhotos
+import com.marco90.mlfoto.data.Texts
+import com.marco90.mlfoto.data.SmartAlbums
+import com.marco90.mlfoto.data.Places
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Alignment
@@ -71,6 +78,11 @@ private fun Cover(title: String, count: Int, cover: Photo?, onClick: () -> Unit)
 fun AlbumsScreen(nav: Nav) {
     val photos by Library.photos.collectAsState()
     val albums by Albums.albums.collectAsState()
+    val smart by SmartAlbums.albums.collectAsState()
+    val places by Places.places.collectAsState()
+    val texts by Texts.texts.collectAsState()
+    val things by Texts.things.collectAsState()
+    LaunchedEffect(smart.isNotEmpty()) { if (smart.isNotEmpty()) Texts.update() }
     val list = photos.orEmpty()
     val byId = remember(list) { list.associateBy { it.id } }
     val folders = remember(list) { list.groupBy { it.bucketId }.values.sortedByDescending { it.size } }
@@ -107,18 +119,70 @@ fun AlbumsScreen(nav: Nav) {
             }
 
             item(span = { GridItemSpan(maxLineSpan) }) { Text("Album", style = MaterialTheme.typography.titleMedium) }
-            if (albums.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (albums.isEmpty() && smart.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     "Nessun album: seleziona le foto e tocca \"Aggiungi a un album\".",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            items(albums.keys.toList(), key = { "a$it" }) { name ->
+            items(albums.keys.toList(), key = { "a$it" }, span = { GridItemSpan(maxLineSpan) }) { name ->
                 val mine = albums[name].orEmpty().mapNotNull { byId[it] }
-                Cover(name, mine.size, mine.maxByOrNull { it.date }) { nav.push(Screen.Album(name)) }
+                BigCover(name, "${mine.size} elementi", mine.maxByOrNull { it.date }) { nav.push(Screen.Album(name)) }
+            }
+            items(smart, key = { "s${it.name}" }, span = { GridItemSpan(maxLineSpan) }) { album ->
+                val mine = remember(list, places, texts, things, album) {
+                    searchPhotos(list, places, texts, things, album.text, album.from, album.to)
+                }
+                BigCover(album.name, "Automatico · ${mine.size} elementi", mine.firstOrNull()) { nav.push(Screen.SmartFolder(album.name)) }
             }
         }
     }
+}
+
+/** Copertina grande di un album, con il titolo al centro. */
+@Composable
+private fun BigCover(title: String, subtitle: String, cover: Photo?, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(32.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (cover != null) {
+            AsyncImage(cover.uri, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Color(0x59000000)))
+        }
+        val color = if (cover != null) Color.White else MaterialTheme.colorScheme.onSurface
+        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, color = color, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = color, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+fun SmartAlbumScreen(nav: Nav, name: String) {
+    val photos by Library.photos.collectAsState()
+    val albums by SmartAlbums.albums.collectAsState()
+    val places by Places.places.collectAsState()
+    val texts by Texts.texts.collectAsState()
+    val things by Texts.things.collectAsState()
+    var confirm by remember { mutableStateOf(false) }
+    val album = albums.firstOrNull { it.name == name }
+    LaunchedEffect(Unit) { Texts.update() }
+    val list = remember(photos, album, places, texts, things) {
+        photos?.let { all -> album?.let { searchPhotos(all, places, texts, things, it.text, it.from, it.to) }.orEmpty() }
+    }
+    PhotoGrid(
+        nav, name, list, back = true, empty = "Ancora nessuna foto per questa ricerca",
+        actions = { IconButton({ confirm = true }) { Icon(Icons.Outlined.Delete, "Elimina album") } },
+    )
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Eliminare l'album?") },
+        text = { Text("Le foto restano sul telefono.") },
+        confirmButton = { TextButton({ confirm = false; SmartAlbums.delete(name); nav.pop() }) { Text("Elimina") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Annulla") } },
+    )
 }
 
 /** Le cartelle del telefono. */

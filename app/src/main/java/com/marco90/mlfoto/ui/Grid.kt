@@ -1,5 +1,13 @@
 package com.marco90.mlfoto.ui
 
+import kotlin.math.abs
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.ui.graphics.Brush
@@ -304,6 +312,12 @@ fun PhotoGrid(
     var addToAlbum by remember { mutableStateOf(false) }
     val media = rememberMediaActions { selected = emptySet() }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
+    val selecting = selected.isNotEmpty()
+    DisposableEffect(selecting) {
+        nav.selecting = selecting
+        onDispose { nav.selecting = false }
+    }
+    val files = rememberFileActions { selected = emptySet() }
 
     val list = photos.orEmpty()
     // Il luogo più frequente di ogni giorno, sotto la data
@@ -339,12 +353,6 @@ fun PhotoGrid(
             TopAppBar(
                 title = { Text("${chosen.size}") },
                 navigationIcon = { IconButton({ selected = emptySet() }) { Icon(Icons.Filled.Close, "Annulla") } },
-                actions = {
-                    if (onRemove != null) TextButton({ onRemove(selected); selected = emptySet() }) { Text("Togli") }
-                    IconButton({ share(ctx, chosen) }) { Icon(Icons.Outlined.Share, "Condividi") }
-                    IconButton({ addToAlbum = true }) { Icon(Icons.Outlined.PlaylistAdd, "Aggiungi a un album") }
-                    IconButton({ media.trash(chosen) }) { Icon(Icons.Outlined.Delete, "Nel cestino") }
-                },
             )
         } else {
             TopAppBar(
@@ -352,6 +360,9 @@ fun PhotoGrid(
                 navigationIcon = { if (back) IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
                 actions = {
                     actions()
+                    if (back && list.any { !it.video }) IconButton({ nav.push(Screen.Slideshow(list.map { it.id })) }) {
+                        Icon(Icons.Filled.PlayArrow, "Presentazione")
+                    }
                     IconButton({ changeLevel((level + 1) % 3) }, Modifier.size(56.dp)) { Icon(Icons.Outlined.GridView, "Cambia griglia", Modifier.size(32.dp)) }
                 },
             )
@@ -361,12 +372,12 @@ fun PhotoGrid(
             photos == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
             list.isEmpty() && emptyContent != null -> emptyContent()
             list.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { Text(empty) }
-            else -> Box(Modifier.fillMaxSize()) { LazyVerticalGrid(
+            else -> Box(Modifier.weight(1f).fillMaxWidth()) { LazyVerticalGrid(
                 state = grid,
                 columns = GridCells.Fixed(columns),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = if (selecting) 96.dp else 16.dp),
                 modifier = Modifier.fillMaxSize().clipToBounds().pointerInput(Unit) {
                     // Pizzico: cambia le colonne. Tieni premuto e trascina: seleziona
                     fun indexAt(at: Offset): Int? = grid.layoutInfo.visibleItemsInfo.firstOrNull {
@@ -499,6 +510,27 @@ fun PhotoGrid(
                 }
             }
             if (list.size > 60) FastScroller(grid, list)
+            if (selecting) Surface(
+                shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            ) {
+                var more by remember { mutableStateOf(false) }
+                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onRemove != null) TextButton({ onRemove(selected); selected = emptySet() }) { Text("Togli") }
+                    IconButton({ share(ctx, chosen) }) { Icon(Icons.Outlined.Share, "Condividi") }
+                    IconButton({ addToAlbum = true }) { Icon(Icons.Outlined.PlaylistAdd, "Aggiungi a un album") }
+                    IconButton({ media.trash(chosen) }) { Icon(Icons.Outlined.Delete, "Nel cestino") }
+                    Box {
+                        IconButton({ more = true }) { Icon(Icons.Filled.MoreVert, "Altro") }
+                        DropdownMenu(more, { more = false }) {
+                            if (chosen.any { !it.video }) DropdownMenuItem({ Text("Presentazione") }, { more = false; nav.push(Screen.Slideshow(chosen.map { it.id })) })
+                            DropdownMenuItem({ Text("Sposta in…") }, { more = false; files.move(chosen) })
+                            DropdownMenuItem({ Text("Copia in…") }, { more = false; files.copy(chosen) })
+                            if (chosen.size == 1) DropdownMenuItem({ Text("Rinomina") }, { more = false; files.rename(chosen.first()) })
+                        }
+                    }
+                }
+            }
             }
         }
     }
@@ -683,21 +715,33 @@ private fun memories(photos: List<Photo>): List<Pair<String, List<Photo>>> {
     return out
 }
 
+/** Ricordi in un carosello: la scheda al centro è la più grande. */
 @Composable
 private fun Memories(nav: Nav, memories: List<Pair<String, List<Photo>>>) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        memories.forEach { (title, list) ->
-            Box(
-                Modifier.size(width = 130.dp, height = 180.dp).clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable { nav.push(Screen.Selection(title, list.map { it.id })) },
-            ) {
-                AsyncImage(list[list.size / 2].uri, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xB0000000))))
-                Text(title, Modifier.align(Alignment.BottomStart).padding(12.dp), color = Color.White, style = MaterialTheme.typography.titleSmall)
+    val pager = rememberPagerState { memories.size }
+    HorizontalPager(
+        pager,
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 96.dp),
+        pageSpacing = 10.dp,
+    ) { page ->
+        val (title, list) = memories[page]
+        Box(
+            Modifier.fillMaxWidth().height(230.dp)
+                .graphicsLayer {
+                    val away = abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    scaleY = 1f - 0.12f * away
+                    shape = RoundedCornerShape(topStart = 56.dp, topEnd = 20.dp, bottomEnd = 56.dp, bottomStart = 20.dp)
+                    clip = true
+                }
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable { nav.push(Screen.Selection(title, list.map { it.id })) },
+        ) {
+            AsyncImage(list[list.size / 2].uri, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xC0000000))))
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 18.dp)) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("${list.size} elementi", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge)
             }
         }
     }

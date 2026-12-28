@@ -1,5 +1,11 @@
 package com.marco90.mlfoto.ui
 
+import kotlin.coroutines.cancellation.CancellationException
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -83,10 +89,14 @@ sealed interface Screen {
     data class ServerFolder(val path: String) : Screen
     data class ServerFile(val item: ServerItem) : Screen
     data class Sphere(val id: Long) : Screen
+    data class Slideshow(val ids: List<Long>, val index: Int = 0) : Screen
+    data class SmartFolder(val name: String) : Screen
 }
 
 class Nav(private val stack: MutableList<Screen>, private val onExit: () -> Unit) {
     var tab by mutableIntStateOf(0)
+    /** Ci sono foto selezionate: la barra in basso lascia il posto a quella delle azioni. */
+    var selecting by mutableStateOf(false)
     fun push(s: Screen) { stack.add(s) }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onExit() }
 }
@@ -135,18 +145,38 @@ fun Content(start: Screen = Screen.Home, onExit: () -> Unit = {}) {
     val stack = remember { mutableStateListOf(start) }
     val nav = remember { Nav(stack, onExit) }
     val holder = rememberSaveableStateHolder()
-    BackHandler(enabled = stack.size > 1) { nav.pop() }
-    val current = stack.last()
-    // Il visualizzatore si apre sopra la schermata precedente, che resta disegnata sotto
-    val overlay = current is Screen.Viewer && stack.size > 1
-    val below = if (overlay) stack.size - 2 else stack.lastIndex
-    Box(Modifier.fillMaxSize()) {
-        key(below, stack[below]) {
-            holder.SaveableStateProvider("${below + 1}:${stack[below].hashCode()}") { Page(nav, stack[below]) }
+    // Indietro predittivo: mentre si trascina dal bordo la pagina si rimpicciolisce e sotto si vede la precedente
+    var back by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler(enabled = stack.size > 1) { events ->
+        try {
+            events.collect { back = it.progress }
+            nav.pop()
+        } catch (_: CancellationException) {
+        } finally {
+            back = 0f
         }
-        if (current is Screen.Viewer && overlay) {
-            key(stack.size, current) {
-                holder.SaveableStateProvider("${stack.size}:${current.hashCode()}") { ViewerScreen(nav, current.ids, current.index) }
+    }
+    Box(Modifier.fillMaxSize()) {
+        // Il visualizzatore si apre sopra la schermata precedente, che resta disegnata sotto
+        val overlay = stack.last() is Screen.Viewer && stack.size > 1
+        val peek = back > 0f && stack.size > 1
+        val shown = if (overlay || peek) listOf(stack.lastIndex - 1, stack.lastIndex) else listOf(stack.lastIndex)
+        shown.forEach { i ->
+            val screen = stack[i]
+            key(i, screen) {
+                val top = i == stack.lastIndex
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        if (top && !overlay && back > 0f) {
+                            scaleX = 1f - 0.12f * back
+                            scaleY = scaleX
+                            shape = RoundedCornerShape(32.dp)
+                            clip = true
+                        }
+                    }.background(if (screen is Screen.Viewer && i > 0) Color.Transparent else MaterialTheme.colorScheme.surface)
+                ) {
+                    holder.SaveableStateProvider("${i + 1}:${screen.hashCode()}") { Page(nav, screen) }
+                }
             }
         }
     }
@@ -176,6 +206,8 @@ private fun Page(nav: Nav, current: Screen) {
             is Screen.ServerFolder -> ServerScreen(nav, current.path)
             is Screen.ServerFile -> ServerFileScreen(nav, current.item)
             is Screen.Sphere -> SphereScreen(nav, current.id)
+            is Screen.Slideshow -> SlideshowScreen(nav, current.ids, current.index)
+            is Screen.SmartFolder -> SmartAlbumScreen(nav, current.name)
         }
 }
 
@@ -183,7 +215,7 @@ private fun Page(nav: Nav, current: Screen) {
 private fun Home(nav: Nav) {
     BackHandler(enabled = nav.tab != 0) { nav.tab = 0 }
     Scaffold(
-        bottomBar = { FloatingBar(nav) }
+        bottomBar = { if (!nav.selecting) FloatingBar(nav) else Spacer(Modifier.navigationBarsPadding()) }
     ) { pad ->
         val inside = Modifier.fillMaxSize().padding(bottom = pad.calculateBottomPadding())
         Surface(inside) {

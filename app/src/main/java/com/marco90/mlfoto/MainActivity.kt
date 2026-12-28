@@ -27,6 +27,7 @@ class MLApp : Application(), ImageLoaderFactory {
         HomeFolders.init(this)
         Places.init(this)
         Albums.init(this)
+        com.marco90.mlfoto.data.SmartAlbums.init(this)
         Server.init(this)
         Backup.init(this)
         RemoteDelete.init(this)

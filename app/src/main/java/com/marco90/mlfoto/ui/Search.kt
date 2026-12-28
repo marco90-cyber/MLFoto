@@ -1,5 +1,12 @@
 package com.marco90.mlfoto.ui
 
+import com.marco90.mlfoto.data.searchPhotos
+import com.marco90.mlfoto.data.SmartAlbums
+import com.marco90.mlfoto.data.SmartAlbum
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.AutoAwesome
 import com.marco90.mlfoto.data.Server
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +65,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(nav: Nav) {
+    val ctx = LocalContext.current
     val photos by Library.photos.collectAsState()
     val places by Places.places.collectAsState()
     val indexing by Places.indexing.collectAsState()
@@ -77,19 +85,9 @@ fun SearchScreen(nav: Nav) {
     var picking by remember { mutableStateOf(false) }
 
     val results = remember(photos, places, texts, things, text, from, to) {
-        val words = text.lowercase(Locale.ITALY).split(' ').filter { it.isNotBlank() }
-        if (words.isEmpty() && from < 0) emptyList()
-        else {
-            val format = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy dd/MM/yyyy", Locale.ITALY)
-            photos.orEmpty().filter { p ->
-                val day = dayOf(p.date)
-                if (from >= 0 && day.toEpochDay() !in from..to) return@filter false
-                val all = "${p.name} ${p.bucket} ${places[p.id]?.name.orEmpty()} ${day.format(format)} ${if (p.video) "video" else "foto"} ${texts[Texts.key(p)].orEmpty()} ${things[Texts.key(p)].orEmpty()}"
-                    .lowercase(Locale.ITALY)
-                words.all { it in all }
-            }
-        }
+        searchPhotos(photos.orEmpty(), places, texts, things, text, from, to)
     }
+    var saving by remember { mutableStateOf(false) }
     PhotoGrid(
         nav, "Cerca", results,
         emptyContent = if (text.isBlank() && from < 0) ({
@@ -114,6 +112,9 @@ fun SearchScreen(nav: Nav) {
                     } else {
                         AssistChip(onClick = { picking = true }, label = { Text("Date") }, leadingIcon = { Icon(Icons.Outlined.DateRange, null) })
                     }
+                    if (text.isNotBlank() || from >= 0) {
+                        AssistChip(onClick = { saving = true }, label = { Text("Salva come album") }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) })
+                    }
                 }
                 if (reading > 0 || problem.isNotEmpty()) Text(
                     problem.ifEmpty { "Il server sta analizzando le foto: ne restano $reading" },
@@ -132,6 +133,23 @@ fun SearchScreen(nav: Nav) {
             }
         },
     )
+
+    if (saving) {
+        var name by remember { mutableStateOf(text.trim().replaceFirstChar { it.uppercase() }) }
+        AlertDialog(
+            onDismissRequest = { saving = false },
+            title = { Text("Album automatico") },
+            text = { OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank(), onClick = {
+                    SmartAlbums.save(SmartAlbum(name.trim(), text.trim(), from, to))
+                    saving = false
+                    toast(ctx, "Salvato in Raccolte")
+                }) { Text("Salva") }
+            },
+            dismissButton = { TextButton({ saving = false }) { Text("Annulla") } },
+        )
+    }
 
     if (picking) {
         val state = rememberDateRangePickerState()

@@ -13,6 +13,10 @@ Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
 - Mappa delle foto (OpenStreetMap)
 - Doppioni e foto simili
 - Foto a 360° e foto in movimento
+- Presentazione a schermo intero
+- Album automatici: salvi una ricerca e si riempie da solo
+- Rinomina, sposta, copia, imposta come sfondo
+- Copia del testo letto nella foto (serve il server)
 - Server: si sfoglia il backup (FTP) a elenco o griglia, con anteprime e il segno delle foto sincronizzate con il telefono
 - Apre foto e video da fotocamera e altre app (galleria predefinita)
 - Cestino di Android

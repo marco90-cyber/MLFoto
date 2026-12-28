@@ -1,5 +1,11 @@
 package com.marco90.mlfoto.ui
 
+import kotlin.coroutines.cancellation.CancellationException
+import com.marco90.mlfoto.data.Texts
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.activity.compose.PredictiveBackHandler
 import android.content.Context
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudDone
@@ -14,7 +20,6 @@ import androidx.exifinterface.media.ExifInterface
 import kotlin.math.roundToInt
 import android.content.Intent
 import android.view.LayoutInflater
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -137,6 +142,13 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
     var zoomed by remember { mutableStateOf(false) }
     var addToAlbum by remember { mutableStateOf(false) }
     val media = rememberMediaActions()
+    val files = rememberFileActions()
+    var more by remember { mutableStateOf(false) }
+    var showText by remember { mutableStateOf(false) }
+    val texts by Texts.texts.collectAsState()
+    val server by Server.config.collectAsState()
+    // Il testo delle foto arriva dal server
+    LaunchedEffect(server) { Texts.update() }
     val current = list[pager.currentPage.coerceIn(0, list.lastIndex)]
     val scope = rememberCoroutineScope()
 
@@ -170,7 +182,15 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
             nav.pop()
         }
     }
-    BackHandler { if (infoShown) showInfo(false) else close() }
+    // Indietro predittivo: la foto si rimpicciolisce seguendo il gesto, poi torna alla miniatura
+    PredictiveBackHandler { events ->
+        try {
+            events.collect { if (!infoShown) dragScale = 1f - 0.18f * it.progress }
+            if (infoShown) showInfo(false) else close()
+        } catch (_: CancellationException) {
+            dragScale = 1f
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         val width = constraints.maxWidth.toFloat()
@@ -308,21 +328,34 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
                     )
                 }
                 IconButton({ addToAlbum = true }, Modifier.size(56.dp)) { Icon(Icons.Outlined.PlaylistAdd, "Aggiungi a un album", Modifier.size(32.dp), tint = Color.White) }
-                IconButton({ showInfo(!infoShown) }, Modifier.size(56.dp)) { Icon(Icons.Outlined.Info, "Informazioni", Modifier.size(32.dp), tint = Color.White) }
+                Box {
+                    IconButton({ more = true }, Modifier.size(56.dp)) { Icon(Icons.Filled.MoreVert, "Altro", Modifier.size(32.dp), tint = Color.White) }
+                    DropdownMenu(more, { more = false }) {
+                        if (!current.video) {
+                            DropdownMenuItem({ Text("Presentazione") }, { more = false; nav.push(Screen.Slideshow(list.map { it.id }, pager.currentPage)) })
+                            DropdownMenuItem({ Text("Copia testo dalla foto") }, { more = false; showText = true })
+                            DropdownMenuItem({ Text("Imposta come sfondo") }, { more = false; setAsWallpaper(ctx, current) })
+                        }
+                        DropdownMenuItem({ Text("Rinomina") }, { more = false; files.rename(current) })
+                        DropdownMenuItem({ Text("Sposta in…") }, { more = false; files.move(listOf(current)) })
+                        DropdownMenuItem({ Text("Copia in…") }, { more = false; files.copy(listOf(current)) })
+                    }
+                }
             }
         }
         if (plain) {
             // Per i video i comandi del lettore stanno in basso: la barra sale
-            Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB0000000))))
-                    .navigationBarsPadding().padding(top = 16.dp, bottom = if (current.video) 96.dp else 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+            Surface(
+                shape = CircleShape, color = Color(0xD9202124),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .padding(bottom = if (current.video) 96.dp else 12.dp),
             ) {
+              Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Action(Icons.Outlined.Share, "Condividi") { share(ctx, listOf(current)) }
                 if (!current.video) Action(Icons.Outlined.Edit, "Modifica") { nav.push(Screen.Editor(current.id)) }
                 Action(Icons.Outlined.Info, "Info") { showInfo(true) }
                 Action(Icons.Outlined.Delete, "Cestino") { media.trash(listOf(current)) }
+              }
             }
         }
         if (info.value > 0f) {
@@ -355,6 +388,7 @@ fun ViewerScreen(nav: Nav, ids: List<Long>, index: Int) {
             }
         }
     }
+    if (showText) PhotoTextDialog(texts[Texts.key(current)].orEmpty(), server.ready) { showText = false }
     if (addToAlbum) AlbumPicker(
         onDismiss = { addToAlbum = false },
         onPick = { Albums.add(it, listOf(current.id)); addToAlbum = false },
