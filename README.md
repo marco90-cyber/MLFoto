@@ -1,3 +1,5 @@
+<img src="docs/icona.png" width="96" alt="Icona di MLFoto">
+
 # MLFoto
 
 Gestore di foto e video per Android (da Android 12), con il tema delle MLapps.
