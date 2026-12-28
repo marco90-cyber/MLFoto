@@ -31,6 +31,4 @@ Stile Google Foto: barra in basso flottante, stato del backup in alto, luogo sot
 
 - Pile di foto simili, ricordi in alto nella galleria, anni e mesi sulla maniglia di scorrimento
 - Coda dei caricamenti del backup con "Riprova"
-- Ricerca del testo scritto nelle foto (ML Kit, sul telefono)
-- Ricerca per cose e scene (cane, mare, auto…), sul telefono
-- Con un server MLFileManager l'analisi per la ricerca la fa il server
+- Ricerca del testo scritto nelle foto e di cose e scene (cane, mare, auto…): l'analisi la fa il server MLFileManager, senza server si cerca per luogo, data e nome

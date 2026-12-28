@@ -67,8 +67,8 @@ fun SearchScreen(nav: Nav) {
     val problem by Texts.problem.collectAsState()
     val server by Server.config.collectAsState()
     LaunchedEffect(photos, server) {
-        val list = photos ?: return@LaunchedEffect
-        while (Texts.update(list)) delay(20_000)
+        if (photos == null) return@LaunchedEffect
+        while (Texts.update()) delay(20_000)
     }
     var text by rememberSaveable { mutableStateOf("") }
     // Intervallo di date come giorni (epochDay); -1 = nessun filtro
@@ -98,7 +98,7 @@ fun SearchScreen(nav: Nav) {
         empty = if (text.isBlank() && from < 0) "Cerca per luogo, data o nome" else "Nessun risultato",
         header = {
             Column(Modifier.fillMaxWidth()) {
-                MLSearchField(text, { text = it }, placeholder = "Cane, mare, Milano, scontrino…")
+                MLSearchField(text, { text = it }, placeholder = if (server.ready) "Cane, mare, Milano, scontrino…" else "Milano, agosto, screenshot…")
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -116,7 +116,12 @@ fun SearchScreen(nav: Nav) {
                     }
                 }
                 if (reading > 0 || problem.isNotEmpty()) Text(
-                    problem.ifEmpty { (if (server.ready) "Il server sta analizzando le foto" else "Guardo cosa c'è nelle foto") + ": ne restano $reading" },
+                    problem.ifEmpty { "Il server sta analizzando le foto: ne restano $reading" },
+                    Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (!server.ready) Text(
+                    "Per cercare cose e scritte nelle foto collega un server MLFileManager",
                     Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )
